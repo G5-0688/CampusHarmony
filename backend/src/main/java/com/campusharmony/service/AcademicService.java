@@ -103,14 +103,14 @@ public class AcademicService {
                 JOIN departments d ON d.id = s.department_id JOIN courses c ON c.code = o.course_code
                 JOIN academic_periods t ON t.id = o.academic_period_id
                 WHERE (? = 'admin' OR o.teacher_id = ?) ORDER BY d.code, t.code, s.name, c.name
-                """, user.role(), user.teacherId());
+                """, user.getRole(), user.getTeacherId());
     }
 
     public void register(Registration student, Identity user) {
         Map<String, Object> section = lockSection(student.sectionId);
-        if ("teacher".equals(user.role())) {
+        if ("teacher".equals(user.getRole())) {
             int courses = db.count("SELECT COUNT(*) FROM course_offerings WHERE section_id = ? AND teacher_id = ?",
-                    student.sectionId, user.teacherId());
+                    student.sectionId, user.getTeacherId());
             if (courses == 0) {
                 throw new ResponseStatusException(FORBIDDEN, "Section is outside your assignments");
             }
@@ -142,7 +142,7 @@ public class AcademicService {
             throw new ResponseStatusException(NOT_FOUND, "Unknown offering");
         }
         Map<String, Object> assigned = assignments.get(0);
-        if ("teacher".equals(user.role()) && !user.teacherId().equals(assigned.get("teacher_id"))) {
+        if ("teacher".equals(user.getRole()) && !user.getTeacherId().equals(assigned.get("teacher_id"))) {
             throw new ResponseStatusException(FORBIDDEN, "Offering is outside your assignments");
         }
 
@@ -164,14 +164,14 @@ public class AcademicService {
                 SELECT l.id, l.session_slot, l.submitted_at FROM attendance_sessions l
                 JOIN course_offerings o ON l.offering_id = o.id
                 WHERE o.id = ? AND o.teacher_id = ? AND l.session_date = ? ORDER BY session_slot
-                """, offeringId, user.teacherId(), date);
+                """, offeringId, user.getTeacherId(), date);
     }
 
     private Map<String, Object> assignedLecture(long id, Identity user) {
         List<Map<String, Object>> rows = db.rows("""
                 SELECT l.* FROM attendance_sessions l JOIN course_offerings o ON o.id = l.offering_id
                 WHERE l.id = ? AND o.teacher_id = ? FOR UPDATE
-                """, id, user.teacherId());
+                """, id, user.getTeacherId());
         if (rows.isEmpty()) {
             throw new ResponseStatusException(FORBIDDEN, "Lecture is outside your assignments");
         }
@@ -235,7 +235,7 @@ public class AcademicService {
                 db.update("""
                         INSERT INTO attendance_corrections_audit(session_id, enrollment_id, student_id, old_status,
                             new_status, corrected_by, reason) VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, id, enrollment, student.get("student_id"), old == null ? "None" : old, status, user.name(),
+                        """, id, enrollment, student.get("student_id"), old == null ? "None" : old, status, user.getName(),
                         old == null ? "Initial correction insertion" : "Attendance status updated");
             }
         }

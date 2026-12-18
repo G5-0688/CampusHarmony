@@ -18,7 +18,7 @@ import java.util.*;
  * - Collections & Custom Comparator Sorting
  * - Lambdas & Streams API Multi-dimensional Analytics
  * - CSV Export & Import with Checked Exception Handling
- * - Concurrency & ThreadPool Parallel Processing
+ * - Concurrency with Thread, Runnable and join()
  */
 @RestController
 @RequestMapping("/api/java-demo")

@@ -28,10 +28,10 @@ public class AcademicComplaintController {
         @RequestBody ComplaintService.ComplaintSubmissionRequest request,
         @SessionAttribute Identity user
     ) {
-        if (user.studentId() == null) {
+        if (user.getStudentId() == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Student session required");
         }
-        return complaintService.submitComplaint(user.studentId(), user, request);
+        return complaintService.submitComplaint(user.getStudentId(), user, request);
     }
 
     @GetMapping("/api/academic/complaints/my")
@@ -41,19 +41,19 @@ public class AcademicComplaintController {
         @RequestParam(required = false) String search,
         @SessionAttribute Identity user
     ) {
-        if (user.studentId() == null) {
+        if (user.getStudentId() == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Student session required");
         }
-        return complaintService.getMyComplaints(user.studentId(), status, search);
+        return complaintService.getMyComplaints(user.getStudentId(), status, search);
     }
 
     @GetMapping("/api/academic/complaints/my-courses")
     @Access("student")
     public List<Map<String, Object>> getMyCourses(@SessionAttribute Identity user) {
-        if (user.studentId() == null) {
+        if (user.getStudentId() == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Student session required");
         }
-        return complaintService.getMyEnrolledCourses(user.studentId());
+        return complaintService.getMyEnrolledCourses(user.getStudentId());
     }
 
 

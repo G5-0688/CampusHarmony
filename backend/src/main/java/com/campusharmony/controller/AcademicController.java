@@ -89,6 +89,6 @@ public class AcademicController {
     @GetMapping("/academic/my-attendance")
     @Access("student")
     public List<Map<String, Object>> myAttendance(@SessionAttribute Identity user) {
-        return academics.myAttendance(user.studentId());
+        return academics.myAttendance(user.getStudentId());
     }
 }

@@ -16,6 +16,10 @@ public class Database {
         this.source = new TransactionAwareDataSourceProxy(source);
     }
 
+    public Connection openConnection() throws SQLException {
+        return source.getConnection();
+    }
+
     public interface RowReader<T> {
         T read(ResultSet row) throws SQLException;
     }
@@ -28,7 +32,7 @@ public class Database {
 
     public <T> List<T> select(String sql, RowReader<T> reader, Object... values) {
         List<T> result = new ArrayList<>();
-        try (Connection connection = source.getConnection();
+        try (Connection connection = openConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
             bind(statement, values);
             try (ResultSet rows = statement.executeQuery()) {
@@ -61,7 +65,7 @@ public class Database {
     }
 
     public int update(String sql, Object... values) {
-        try (Connection connection = source.getConnection();
+        try (Connection connection = openConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
             bind(statement, values);
             return statement.executeUpdate();
@@ -71,7 +75,7 @@ public class Database {
     }
 
     public long insert(String sql, Object... values) {
-        try (Connection connection = source.getConnection();
+        try (Connection connection = openConnection();
              PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             bind(statement, values);
             statement.executeUpdate();

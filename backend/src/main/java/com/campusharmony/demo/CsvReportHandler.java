@@ -1,10 +1,8 @@
 package com.campusharmony.demo;
 
 import com.campusharmony.entity.Student;
-import org.springframework.stereotype.Component;
 
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,7 +12,6 @@ import java.util.List;
  * - Custom Checked Exception (CsvParseException)
  * - CSV parsing, header verification, and formatted CSV export
  */
-@Component
 public class CsvReportHandler {
 
     /**

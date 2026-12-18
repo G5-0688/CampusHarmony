@@ -4,17 +4,14 @@ import com.campusharmony.dao.Database;
 import com.campusharmony.dao.DatabaseException;
 import java.sql.*;
 import java.util.*;
-import javax.sql.DataSource;
 import org.springframework.stereotype.Service;
 
 @Service
 public class DbmsService {
     private final Database db;
-    private final DataSource source;
 
-    public DbmsService(Database db, DataSource source) {
+    public DbmsService(Database db) {
         this.db = db;
-        this.source = source;
     }
 
     public List<Map<String, Object>> getDefaulterReport(Double threshold) {
@@ -27,15 +24,31 @@ public class DbmsService {
     }
 
     public Map<String, Object> reconcileAllAttendance() {
-        List<Map<String, Object>> result = db.rows("CALL sp_reconcile_all_attendance_caches()");
-        return result.isEmpty() ? Map.of() : result.get(0);
+        // MySQL returns one result per student, then a final summary.
+        try (Connection connection = db.openConnection();
+             CallableStatement call = connection.prepareCall("{CALL sp_reconcile_all_attendance_caches()}")) {
+            boolean hasRows = call.execute();
+            while (hasRows || call.getUpdateCount() != -1) {
+                if (hasRows) {
+                    try (ResultSet rows = call.getResultSet()) {
+                        if ("summary".equals(rows.getMetaData().getColumnLabel(1)) && rows.next()) {
+                            return Map.of("summary", rows.getString(1));
+                        }
+                    }
+                }
+                hasRows = call.getMoreResults();
+            }
+            return Map.of();
+        } catch (SQLException ex) {
+            throw new DatabaseException(ex);
+        }
     }
 
     public Map<String, Object> executeBatchEnrollmentTransaction(
             String roll, String name, Integer departmentId, String department,
             Integer semester, String email, String phone, Boolean simulateError) {
         String sql = "{CALL sp_batch_enroll_student_with_transaction(?, ?, ?, ?, ?, ?, ?, ?, ?)}";
-        try (Connection connection = source.getConnection();
+        try (Connection connection = db.openConnection();
              CallableStatement call = connection.prepareCall(sql)) {
             call.setString(1, roll);
             call.setString(2, name);

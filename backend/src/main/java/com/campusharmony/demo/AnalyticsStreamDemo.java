@@ -1,81 +1,69 @@
 package com.campusharmony.demo;
 
 import com.campusharmony.entity.Student;
-import org.springframework.stereotype.Component;
-
 import java.util.*;
-import java.util.stream.Collectors;
 
-/**
- * Demonstrates Core Java Functional Programming & Streams API:
- * - filter, map, sorted, collect
- * - Collectors: groupingBy, partitioningBy, averagingDouble, summarizingInt
- * - Stream pipelines producing multi-dimensional academic analytics
- */
-@Component
 public class AnalyticsStreamDemo {
-
-    /**
-     * Partitions students into Defaulters (< threshold) and Eligible (>= threshold)
-     * using Collectors.partitioningBy.
-     */
-    public Map<Boolean, List<Student>> partitionDefaulters(List<Student> students, int thresholdPct) {
-        return students.stream()
-                .collect(Collectors.partitioningBy(
-                        s -> (s.getAttendance() != null && s.getAttendance() >= thresholdPct)
-                ));
+    public Map<Boolean, List<Student>> partitionDefaulters(List<Student> students, int threshold) {
+        Map<Boolean, List<Student>> groups = new HashMap<>();
+        groups.put(true, new ArrayList<>());
+        groups.put(false, new ArrayList<>());
+        for (Student student : students) {
+            Integer percent = student.getAttendance();
+            boolean eligible = percent != null && percent >= threshold;
+            groups.get(eligible).add(student);
+        }
+        return groups;
     }
 
-    /**
-     * Groups students by Department and counts students per department
-     * using Collectors.groupingBy and Collectors.counting.
-     */
     public Map<String, Long> countStudentsByDepartment(List<Student> students) {
-        return students.stream()
-                .filter(s -> s.getDepartment() != null)
-                .collect(Collectors.groupingBy(
-                        Student::getDepartment,
-                        TreeMap::new, // Sorted by department name
-                        Collectors.counting()
-                ));
+        Map<String, Long> counts = new TreeMap<>();
+        for (Student student : students) {
+            String department = student.getDepartment();
+            if (department != null) {
+                counts.put(department, counts.getOrDefault(department, 0L) + 1);
+            }
+        }
+        return counts;
     }
 
-    /**
-     * Computes the average attendance percentage per department
-     * using Collectors.groupingBy and Collectors.averagingDouble.
-     */
     public Map<String, Double> averageAttendanceByDepartment(List<Student> students) {
-        return students.stream()
-                .filter(s -> s.getDepartment() != null && s.getAttendance() != null)
-                .collect(Collectors.groupingBy(
-                        Student::getDepartment,
-                        TreeMap::new,
-                        Collectors.averagingDouble(Student::getAttendance)
-                ));
+        Map<String, Integer> counts = new HashMap<>();
+        Map<String, Double> sums = new TreeMap<>();
+        for (Student student : students) {
+            String department = student.getDepartment();
+            if (department == null || student.getAttendance() == null) {
+                continue;
+            }
+            sums.put(department, sums.getOrDefault(department, 0.0) + student.getAttendance());
+            counts.put(department, counts.getOrDefault(department, 0) + 1);
+        }
+
+        Map<String, Double> averages = new TreeMap<>();
+        for (String department : sums.keySet()) {
+            averages.put(department, sums.get(department) / counts.get(department));
+        }
+        return averages;
     }
 
-    /**
-     * Computes IntSummaryStatistics (count, sum, min, max, average) for attendance
-     * using Collectors.summarizingInt.
-     */
     public IntSummaryStatistics getAttendanceSummaryStatistics(List<Student> students) {
-        return students.stream()
-                .filter(s -> s.getAttendance() != null)
-                .collect(Collectors.summarizingInt(Student::getAttendance));
+        IntSummaryStatistics stats = new IntSummaryStatistics();
+        for (Student student : students) {
+            if (student.getAttendance() != null) {
+                stats.accept(student.getAttendance());
+            }
+        }
+        return stats;
     }
 
-    /**
-     * Extracts distinct sorted list of institutional domains from student emails
-     * using map, distinct, sorted, and joining.
-     */
     public String extractDistinctEmailDomains(List<Student> students) {
-        return students.stream()
+        List<String> domains = students.stream()
                 .map(Student::getEmail)
-                .filter(Objects::nonNull)
-                .filter(e -> e.contains("@"))
-                .map(e -> e.substring(e.indexOf("@") + 1))
+                .filter(email -> email != null && email.contains("@"))
+                .map(email -> email.substring(email.indexOf("@") + 1))
                 .distinct()
                 .sorted()
-                .collect(Collectors.joining(", "));
+                .toList();
+        return String.join(", ", domains);
     }
 }

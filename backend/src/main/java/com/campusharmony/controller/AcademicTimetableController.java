@@ -161,13 +161,13 @@ public class AcademicTimetableController {
     @GetMapping("/section/{sectionId}")
     @Access({"admin", "teacher", "student"})
     public List<Map<String, Object>> getSectionTimetable(@PathVariable long sectionId, @SessionAttribute Identity user) {
-        if ("student".equals(user.role())) {
+        if ("student".equals(user.getRole())) {
             List<Map<String, Object>> member = db.rows("""
                 SELECT 1 FROM section_members sm
                 JOIN course_enrollments ce ON ce.academic_period_id = sm.academic_period_id AND ce.student_id = sm.student_id
                 JOIN course_offerings co ON co.id = ce.offering_id AND co.section_id = sm.section_id
                 WHERE sm.student_id = ? AND sm.section_id = ? AND ce.status = 'Enrolled'
-                """, user.studentId(), sectionId);
+                """, user.getStudentId(), sectionId);
             require(!member.isEmpty(), HttpStatus.FORBIDDEN, "Access denied: Section is outside your active enrollment");
 
             return db.rows("""
@@ -175,7 +175,7 @@ public class AcademicTimetableController {
                 JOIN course_enrollments e ON e.offering_id = v.offering_id AND e.student_id = ? AND e.status = 'Enrolled'
                 WHERE v.section_id = ? AND v.is_active = 1
                 ORDER BY FIELD(v.day_of_week, 'Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'), v.period_number
-                """, user.studentId(), sectionId);
+                """, user.getStudentId(), sectionId);
         }
 
         return db.rows("""
@@ -198,15 +198,15 @@ public class AcademicTimetableController {
     @GetMapping("/my-schedule")
     @Access({"teacher", "student"})
     public List<Map<String, Object>> getMySchedule(@SessionAttribute Identity user) {
-        if ("teacher".equals(user.role())) {
-            return getTeacherScheduleAdmin(user.teacherId());
+        if ("teacher".equals(user.getRole())) {
+            return getTeacherScheduleAdmin(user.getTeacherId());
         } else {
             return db.rows("""
                 SELECT v.* FROM v_weekly_timetable v
                 JOIN course_enrollments e ON e.offering_id = v.offering_id AND e.student_id = ? AND e.status = 'Enrolled'
                 WHERE v.is_active = 1
                 ORDER BY FIELD(v.day_of_week, 'Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'), v.period_number
-                """, user.studentId());
+                """, user.getStudentId());
         }
     }
 
@@ -224,14 +224,14 @@ public class AcademicTimetableController {
                 WHERE v.day_of_week = ? AND v.is_active = 1
                 """;
         List<Map<String, Object>> slots;
-        if ("teacher".equals(user.role())) {
-            slots = db.rows(sql + " AND v.teacher_id = ? ORDER BY v.period_number", todayDate, today, user.teacherId());
+        if ("teacher".equals(user.getRole())) {
+            slots = db.rows(sql + " AND v.teacher_id = ? ORDER BY v.period_number", todayDate, today, user.getTeacherId());
         } else {
             slots = db.rows(sql + """
                     AND v.offering_id IN (SELECT offering_id FROM course_enrollments
                         WHERE student_id = ? AND status = 'Enrolled')
                     ORDER BY v.period_number
-                    """, todayDate, today, user.studentId());
+                    """, todayDate, today, user.getStudentId());
         }
 
         return Map.of(
@@ -259,7 +259,7 @@ public class AcademicTimetableController {
         require(!slotRows.isEmpty(), HttpStatus.NOT_FOUND, "Timetable slot not found or inactive");
         Map<String, Object> slot = slotRows.get(0);
 
-        require(user.teacherId().equals(slot.get("teacher_id")), HttpStatus.FORBIDDEN,
+        require(user.getTeacherId().equals(slot.get("teacher_id")), HttpStatus.FORBIDDEN,
             "Unauthorized: This timetable lecture is outside your teaching assignments");
 
         LocalDate sessionDate = (req != null && req.date != null) ? req.date : LocalDate.now();
@@ -290,7 +290,7 @@ public class AcademicTimetableController {
                     INSERT INTO attendance_sessions(course_code, academic_period_id, teacher_id, offering_id,
                         session_date, session_slot, session_type, status)
                     VALUES (?, ?, ?, ?, ?, ?, 'Lecture', 'Scheduled')
-                    """, courseCode, academicPeriodId, user.teacherId(), offeringId, sessionDate, periodNumber);
+                    """, courseCode, academicPeriodId, user.getTeacherId(), offeringId, sessionDate, periodNumber);
         }
 
         return Map.of(
@@ -311,8 +311,8 @@ public class AcademicTimetableController {
         require(!offeringRows.isEmpty(), HttpStatus.NOT_FOUND, "Unknown course offering");
         Map<String, Object> offering = offeringRows.get(0);
 
-        if ("teacher".equals(user.role())) {
-            require(user.teacherId().equals(offering.get("teacher_id")), HttpStatus.FORBIDDEN,
+        if ("teacher".equals(user.getRole())) {
+            require(user.getTeacherId().equals(offering.get("teacher_id")), HttpStatus.FORBIDDEN,
                 "Offering is outside your teaching assignments");
         }
 

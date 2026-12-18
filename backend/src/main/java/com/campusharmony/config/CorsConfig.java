@@ -54,7 +54,7 @@ public class CorsConfig implements WebMvcConfigurer, HandlerInterceptor {
             response.sendError(401);
             return false;
         }
-        if (!roles.contains(user.role())) {
+        if (!roles.contains(user.getRole())) {
             response.sendError(403);
             return false;
         }

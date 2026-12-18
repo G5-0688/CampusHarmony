@@ -51,8 +51,8 @@ public class AcademicMarksController {
         List<Map<String, Object>> rows = db.rows("SELECT * FROM course_offerings WHERE id = ? FOR UPDATE", offeringId);
         require(!rows.isEmpty(), HttpStatus.NOT_FOUND, "Course offering not found");
         Map<String, Object> offering = rows.get(0);
-        if ("teacher".equals(user.role())) {
-            require(user.teacherId().equals(offering.get("teacher_id")), HttpStatus.FORBIDDEN, "Offering is outside your assigned scope");
+        if ("teacher".equals(user.getRole())) {
+            require(user.getTeacherId().equals(offering.get("teacher_id")), HttpStatus.FORBIDDEN, "Offering is outside your assigned scope");
         }
         return offering;
     }
@@ -68,8 +68,8 @@ public class AcademicMarksController {
             """, assessmentId);
         require(!rows.isEmpty(), HttpStatus.NOT_FOUND, "Assessment not found");
         Map<String, Object> assessment = rows.get(0);
-        if ("teacher".equals(user.role())) {
-            require(user.teacherId().equals(assessment.get("teacher_id")), HttpStatus.FORBIDDEN, "Assessment is outside your assigned scope");
+        if ("teacher".equals(user.getRole())) {
+            require(user.getTeacherId().equals(assessment.get("teacher_id")), HttpStatus.FORBIDDEN, "Assessment is outside your assigned scope");
         }
         return assessment;
     }
@@ -222,7 +222,7 @@ public class AcademicMarksController {
                 db.update("""
                         INSERT INTO assessment_marks_audit(mark_id, assessment_id, student_id, old_marks,
                             new_marks, changed_by, action_type, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """, markId, assessmentId, studentId, oldScore, entry.marksObtained, user.login(), action, batch.reason);
+                        """, markId, assessmentId, studentId, oldScore, entry.marksObtained, user.getLogin(), action, batch.reason);
             }
         }
         return Map.of("message", "Marks saved successfully", "inserted", inserted, "updated", updated);
@@ -308,7 +308,7 @@ public class AcademicMarksController {
             JOIN teachers t ON a.teacher_id = t.id
             WHERE am.student_id = ?
             ORDER BY s.semester DESC, c.code, a.assessment_date DESC, a.id DESC
-            """, user.studentId());
+            """, user.getStudentId());
     }
 
     @GetMapping("/admin/marks-reports")

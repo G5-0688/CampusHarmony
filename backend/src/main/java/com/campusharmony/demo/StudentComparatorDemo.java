@@ -1,7 +1,6 @@
 package com.campusharmony.demo;
 
 import com.campusharmony.entity.Student;
-import org.springframework.stereotype.Component;
 
 import java.util.*;
 
@@ -12,7 +11,6 @@ import java.util.*;
  * - Comparator chaining: comparing().thenComparing()
  * - Anonymous inner classes vs Lambda expressions vs Method references
  */
-@Component
 public class StudentComparatorDemo {
 
     // 1. Comparator by Name (Alphabetical ascending)

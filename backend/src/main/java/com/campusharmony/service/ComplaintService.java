@@ -92,7 +92,7 @@ public class ComplaintService {
         db.update("""
             INSERT INTO complaint_activity (complaint_id, actor_login, actor_name, actor_role, action, new_status, response_text)
             VALUES (?, ?, ?, 'student', 'CREATED', 'Open', 'Grievance submitted by student.')
-            """, complaintId, user.login(), user.name());
+            """, complaintId, user.getLogin(), user.getName());
 
         return Map.of(
             "id", complaintId,
@@ -145,12 +145,12 @@ public class ComplaintService {
         Map<String, Object> complaint = complaints.get(0);
 
         // Privacy & Ownership verification
-        if ("student".equalsIgnoreCase(user.role())) {
+        if ("student".equalsIgnoreCase(user.getRole())) {
             Long ownerStudentId = ((Number) complaint.get("student_id")).longValue();
-            if (user.studentId() == null || !user.studentId().equals(ownerStudentId)) {
+            if (user.getStudentId() == null || !user.getStudentId().equals(ownerStudentId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to view this complaint");
             }
-        } else if (!"admin".equalsIgnoreCase(user.role())) {
+        } else if (!"admin".equalsIgnoreCase(user.getRole())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the complaint owner or administrators can view complaint details");
         }
 
@@ -214,7 +214,7 @@ public class ComplaintService {
         for (String cat : VALID_CATEGORIES) {
             byCategory.put(cat, 0);
         }
-        for (var row : categoryList) {
+        for (Map<String, Object> row : categoryList) {
             byCategory.put((String) row.get("category"), ((Number) row.get("cnt")).intValue());
         }
 
@@ -268,7 +268,7 @@ public class ComplaintService {
         db.update("""
             INSERT INTO complaint_activity (complaint_id, actor_login, actor_name, actor_role, action, previous_status, new_status, response_text)
             VALUES (?, ?, ?, 'admin', ?, ?, ?, ?)
-            """, complaintId, adminUser.login(), adminUser.name(), action, oldStatus, newStatus, note);
+            """, complaintId, adminUser.getLogin(), adminUser.getName(), action, oldStatus, newStatus, note);
     }
 
     @Transactional
@@ -284,7 +284,7 @@ public class ComplaintService {
         db.update("""
             INSERT INTO complaint_activity (complaint_id, actor_login, actor_name, actor_role, action, response_text)
             VALUES (?, ?, ?, 'admin', 'RESPONSE_ADDED', ?)
-            """, complaintId, adminUser.login(), adminUser.name(), req.responseText.trim());
+            """, complaintId, adminUser.getLogin(), adminUser.getName(), req.responseText.trim());
     }
 
 

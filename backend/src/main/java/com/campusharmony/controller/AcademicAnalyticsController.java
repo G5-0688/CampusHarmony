@@ -77,7 +77,7 @@ public class AcademicAnalyticsController {
         @RequestParam(required = false) LocalDate endDate,
         @SessionAttribute Identity user
     ) {
-        return analyticsService.getTeacherAnalytics(user.teacherId(), offeringId, startDate, endDate);
+        return analyticsService.getTeacherAnalytics(user.getTeacherId(), offeringId, startDate, endDate);
     }
 
     @GetMapping("/teacher/export-csv")
@@ -86,7 +86,7 @@ public class AcademicAnalyticsController {
         @RequestParam long offeringId,
         @SessionAttribute Identity user
     ) {
-        byte[] csvBytes = analyticsService.exportTeacherCourseCsv(user.teacherId(), offeringId);
+        byte[] csvBytes = analyticsService.exportTeacherCourseCsv(user.getTeacherId(), offeringId);
         String filename = "course_attendance_roster_" + offeringId + "_" + LocalDate.now() + ".csv";
 
         return ResponseEntity.ok()
@@ -98,6 +98,6 @@ public class AcademicAnalyticsController {
     @GetMapping("/student/insights")
     @Access("student")
     public Map<String, Object> getStudentInsights(@SessionAttribute Identity user) {
-        return analyticsService.getStudentInsights(user.studentId());
+        return analyticsService.getStudentInsights(user.getStudentId());
     }
 }

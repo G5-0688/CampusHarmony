@@ -3,7 +3,6 @@ package com.campusharmony.demo;
 import com.campusharmony.entity.BaseEntity;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 /**
@@ -15,9 +14,9 @@ import java.util.function.Predicate;
  */
 public class GenericDataRepository<T extends BaseEntity, ID> {
 
-    private final Map<ID, T> storage = new ConcurrentHashMap<>();
+    private final Map<ID, T> storage = new LinkedHashMap<>();
 
-    public T save(ID id, T entity) {
+    public synchronized T save(ID id, T entity) {
         if (id == null || entity == null) {
             throw new IllegalArgumentException("ID and entity must not be null");
         }
@@ -25,26 +24,26 @@ public class GenericDataRepository<T extends BaseEntity, ID> {
         return entity;
     }
 
-    public Optional<T> findById(ID id) {
+    public synchronized Optional<T> findById(ID id) {
         return Optional.ofNullable(storage.get(id));
     }
 
-    public List<T> findAll() {
+    public synchronized List<T> findAll() {
         return new ArrayList<>(storage.values());
     }
 
-    public boolean deleteById(ID id) {
+    public synchronized boolean deleteById(ID id) {
         return storage.remove(id) != null;
     }
 
-    public long count() {
+    public synchronized long count() {
         return storage.size();
     }
 
     /**
      * Generic Query Method using Functional Predicate.
      */
-    public List<T> findByPredicate(Predicate<? super T> predicate) {
+    public synchronized List<T> findByPredicate(Predicate<? super T> predicate) {
         List<T> matched = new ArrayList<>();
         for (T item : storage.values()) {
             if (predicate.test(item)) {
@@ -57,7 +56,7 @@ public class GenericDataRepository<T extends BaseEntity, ID> {
     /**
      * Generic Transformation Method mapping entity to another type R.
      */
-    public <R> List<R> mapEntities(java.util.function.Function<? super T, ? extends R> mapper) {
+    public synchronized <R> List<R> mapEntities(java.util.function.Function<? super T, ? extends R> mapper) {
         List<R> results = new ArrayList<>();
         for (T item : storage.values()) {
             results.add(mapper.apply(item));
@@ -68,7 +67,7 @@ public class GenericDataRepository<T extends BaseEntity, ID> {
     /**
      * Batch save accepting any collection of subtypes (? extends T).
      */
-    public void saveAll(Map<ID, ? extends T> batch) {
+    public synchronized void saveAll(Map<ID, ? extends T> batch) {
         if (batch != null) {
             storage.putAll(batch);
         }

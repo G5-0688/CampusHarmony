@@ -1,159 +1,98 @@
 package com.campusharmony.demo;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
-
-import javax.sql.DataSource;
 import java.sql.*;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
+import javax.sql.DataSource;
 
-/**
- * Demonstrates Core Java JDBC & ACID Transaction Management:
- * - Connection, PreparedStatement, ResultSet
- * - Explicit Transaction Control: setAutoCommit(false), commit(), rollback()
- * - Savepoints for partial rollbacks
- * - Deterministic error simulation and rollback verification
- */
-@Component
 public class JdbcTransactionDemo {
+    private final DataSource source;
 
-    private static final Logger log = LoggerFactory.getLogger(JdbcTransactionDemo.class);
-    private final DataSource dataSource;
-
-    public JdbcTransactionDemo(DataSource dataSource) {
-        this.dataSource = dataSource;
+    public JdbcTransactionDemo(DataSource source) {
+        this.source = source;
     }
 
-    /**
-     * Executes an atomic multi-table student enrollment with direct JDBC.
-     * If shouldFail is true, intentionally simulates an invalid SQL statement to verify rollback.
-     */
-    public Map<String, Object> executeDirectJdbcTransaction(
-            String roll, String name, int deptId, int semester, String email, String phone, boolean shouldFail) {
+    public Map<String, Object> executeDirectJdbcTransaction(String roll, String name, int deptId, int semester,
+                                                             String email, String phone, boolean shouldFail) {
+        try (Connection connection = source.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                long id = insertStudent(connection, roll, name, deptId, semester, email, phone);
+                insertSummary(connection, "INSERT INTO attendance(student_id) VALUES (?)", id);
+                insertSummary(connection, "INSERT INTO marks(student_id) VALUES (?)", id);
 
-        Map<String, Object> result = new LinkedHashMap<>();
-        Connection conn = null;
-
-        try {
-            conn = dataSource.getConnection();
-            conn.setAutoCommit(false); // Step 1: Begin manual transaction
-
-            long newStudentId;
-
-            // Step 2: Insert into students
-            String sqlStudent = "INSERT INTO students (roll, name, department_id, department, semester, email, phone, status, gender, created_at) " +
-                                "VALUES (?, ?, ?, 'Computer Science', ?, ?, ?, 'Active', 'Other', NOW())";
-            try (PreparedStatement ps = conn.prepareStatement(sqlStudent, Statement.RETURN_GENERATED_KEYS)) {
-                ps.setString(1, roll);
-                ps.setString(2, name);
-                ps.setInt(3, deptId);
-                ps.setInt(4, semester);
-                ps.setString(5, email);
-                ps.setString(6, phone);
-                ps.executeUpdate();
-
-                try (ResultSet rs = ps.getGeneratedKeys()) {
-                    if (rs.next()) {
-                        newStudentId = rs.getLong(1);
-                    } else {
-                        throw new SQLException("Failed to obtain generated student ID.");
-                    }
+                if (shouldFail) {
+                    throw new SQLException("Test failure before commit");
                 }
+                connection.commit();
+                return Map.of("status", "SUCCESS", "studentId", id, "roll", roll,
+                        "message", "Student, attendance and marks saved.");
+            } catch (SQLException ex) {
+                connection.rollback();
+                return Map.of("status", "ROLLED_BACK", "message", "Enrollment failed. No changes saved.");
             }
-
-            // Step 3: Insert initial attendance summary row
-            String sqlAtt = "INSERT INTO attendance (student_id, total_days, present_days, absent_days, last_marked) VALUES (?, 0, 0, 0, '—')";
-            try (PreparedStatement ps = conn.prepareStatement(sqlAtt)) {
-                ps.setLong(1, newStudentId);
-                ps.executeUpdate();
-            }
-
-            // Step 4: Insert initial marks row
-            String sqlMarks = "INSERT INTO marks (student_id, mathematics, physics, chemistry, english, computer_science) VALUES (?, NULL, NULL, NULL, NULL, NULL)";
-            try (PreparedStatement ps = conn.prepareStatement(sqlMarks)) {
-                ps.setLong(1, newStudentId);
-                ps.executeUpdate();
-            }
-
-            // Step 5: Intentional error simulation for viva verification
-            if (shouldFail) {
-                log.info("Simulating intentional SQL constraint violation for transaction rollback...");
-                String sqlBad = "INSERT INTO students (roll, name, department_id, department, semester, email, phone, status, gender) " +
-                                "VALUES ('ERR-FAIL', 'Ghost', 99999, 'NonExistent', 99, 'bad@email', '000', 'Active', 'Other')";
-                try (PreparedStatement ps = conn.prepareStatement(sqlBad)) {
-                    ps.executeUpdate(); // Will fail foreign key or check constraint
-                }
-            }
-
-            // Step 6: Commit transaction
-            conn.commit();
-            result.put("status", "SUCCESS");
-            result.put("message", "Direct JDBC transaction successfully committed all dependent tables.");
-            result.put("studentId", newStudentId);
-            result.put("roll", roll);
-
-        } catch (SQLException e) {
-            log.warn("JDBC Transaction Exception caught: {}. Rolling back...", e.getMessage());
-            if (conn != null) {
-                try {
-                    conn.rollback(); // Safe rollback
-                    result.put("status", "ROLLED_BACK");
-                    result.put("message", "Transaction safely rolled back on error: " + e.getMessage());
-                } catch (SQLException ex) {
-                    log.error("Failed to rollback JDBC transaction", ex);
-                }
-            }
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.setAutoCommit(true);
-                    conn.close();
-                } catch (SQLException e) {
-                    log.error("Error closing JDBC connection", e);
-                }
-            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Could not complete the enrollment transaction", ex);
         }
-
-        return result;
     }
 
-    /**
-     * Demonstrates direct JDBC DQL query execution with PreparedStatement and ResultSet mapping.
-     */
-    public List<Map<String, Object>> queryStudentsByDepartment(String deptName) {
-        List<Map<String, Object>> rows = new ArrayList<>();
-        String sql = "SELECT s.id, s.roll, s.name, s.department, s.semester, s.email, a.total_days, a.present_days " +
-                     "FROM students s " +
-                     "LEFT JOIN attendance a ON s.id = a.student_id " +
-                     "WHERE s.department = ? " +
-                     "ORDER BY s.roll ASC";
+    private long insertStudent(Connection connection, String roll, String name, int deptId,
+                               int semester, String email, String phone) throws SQLException {
+        String sql = """
+                INSERT INTO students(roll, name, department_id, department, semester, email, phone, status, gender)
+                VALUES (?, ?, ?, 'Computer Science', ?, ?, ?, 'Active', 'Other')
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            statement.setString(1, roll);
+            statement.setString(2, name);
+            statement.setInt(3, deptId);
+            statement.setInt(4, semester);
+            statement.setString(5, email);
+            statement.setString(6, phone);
+            statement.executeUpdate();
 
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+            try (ResultSet keys = statement.getGeneratedKeys()) {
+                if (!keys.next()) {
+                    throw new SQLException("Missing student ID");
+                }
+                return keys.getLong(1);
+            }
+        }
+    }
 
-            ps.setString(1, deptName);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    Map<String, Object> map = new LinkedHashMap<>();
-                    map.put("id", rs.getLong("id"));
-                    map.put("roll", rs.getString("roll"));
-                    map.put("name", rs.getString("name"));
-                    map.put("department", rs.getString("department"));
-                    map.put("semester", rs.getInt("semester"));
-                    map.put("email", rs.getString("email"));
-                    map.put("totalDays", rs.getInt("total_days"));
-                    map.put("presentDays", rs.getInt("present_days"));
-                    rows.add(map);
+    private void insertSummary(Connection connection, String sql, long id) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, id);
+            statement.executeUpdate();
+        }
+    }
+
+    public List<Map<String, Object>> queryStudentsByDepartment(String department) {
+        String sql = """
+                SELECT s.id, s.roll, s.name, s.department, s.semester, s.email, a.total_days, a.present_days
+                FROM students s LEFT JOIN attendance a ON a.student_id = s.id
+                WHERE s.department = ? ORDER BY s.roll
+                """;
+        List<Map<String, Object>> students = new ArrayList<>();
+        try (Connection connection = source.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, department);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    Map<String, Object> student = new LinkedHashMap<>();
+                    student.put("id", rows.getLong("id"));
+                    student.put("roll", rows.getString("roll"));
+                    student.put("name", rows.getString("name"));
+                    student.put("department", rows.getString("department"));
+                    student.put("semester", rows.getInt("semester"));
+                    student.put("email", rows.getString("email"));
+                    student.put("totalDays", rows.getInt("total_days"));
+                    student.put("presentDays", rows.getInt("present_days"));
+                    students.add(student);
                 }
             }
-        } catch (SQLException e) {
-            log.error("Error executing direct JDBC query", e);
+            return students;
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Could not load students", ex);
         }
-
-        return rows;
     }
 }

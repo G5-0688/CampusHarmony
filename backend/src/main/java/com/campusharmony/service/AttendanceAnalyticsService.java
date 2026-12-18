@@ -1,7 +1,8 @@
 package com.campusharmony.service;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.campusharmony.dao.Database;
+import com.campusharmony.service.AttendanceReport.Totals;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -9,54 +10,29 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.*;
-import java.util.stream.Collectors;
 
 @Service
 @Transactional(readOnly = true)
 public class AttendanceAnalyticsService {
 
-    private final JdbcTemplate db;
+    private final Database db;
 
-    public AttendanceAnalyticsService(JdbcTemplate db) {
+    public AttendanceAnalyticsService(Database db) {
         this.db = db;
     }
 
-    public record DefaulterRecord(
-        long enrollmentId,
-        long studentId,
-        String roll,
-        String name,
-        String email,
-        String gender,
-        String department,
-        String section,
-        int semester,
-        long offeringId,
-        String courseCode,
-        String courseName,
-        String teacherName,
-        int conductedLectures,
-        int attendedLectures,
-        int missedLectures,
-        Double attendancePercentage,
-        boolean isDefaulter,
-        int classesNeededForThreshold
-    ) {}
-
-    // -------------------------------------------------------------------------
-    // Configurable Attendance Threshold
-    // -------------------------------------------------------------------------
     public double getThreshold() {
+        List<String> settings = db.select("""
+                SELECT setting_value FROM academic_settings WHERE setting_key = 'attendance_defaulter_threshold'
+                """, row -> row.getString(1));
+        if (settings.isEmpty() || settings.get(0) == null) {
+            return 75.0;
+        }
         try {
-            var rows = db.queryForList(
-                "SELECT setting_value FROM academic_settings WHERE setting_key = 'attendance_defaulter_threshold'",
-                String.class
-            );
-            if (!rows.isEmpty() && rows.get(0) != null) {
-                return Double.parseDouble(rows.get(0));
-            }
-        } catch (Exception ignored) {}
-        return 75.0;
+            return Double.parseDouble(settings.get(0));
+        } catch (NumberFormatException ex) {
+            return 75.0;
+        }
     }
 
     @Transactional
@@ -72,34 +48,11 @@ public class AttendanceAnalyticsService {
     }
 
     public static int calculateShortfall(int attended, int conducted, double threshold) {
-        if (conducted <= 0 || threshold <= 0) {
-            return 0;
-        }
-        double currentPct = (attended * 100.0) / conducted;
-        if (currentPct >= threshold) {
-            return 0;
-        }
-        if (threshold >= 100.0) {
-            return -1; // Mathematically impossible to reach 100% after missing any lecture
-        }
-        // Formula: (attended + x) / (conducted + x) >= T / 100
-        // => x >= (T*conducted - 100*attended) / (100 - T)
-        double needed = (threshold * conducted - 100.0 * attended) / (100.0 - threshold);
-        return Math.max(0, (int) Math.ceil(needed));
+        return AttendanceReport.calculateShortfall(attended, conducted, threshold);
     }
 
-    // -------------------------------------------------------------------------
-    // Admin Institutional Overview & Analytics
-    // -------------------------------------------------------------------------
-    public Map<String, Object> getAdminOverview(
-        Long periodId,
-        Long departmentId,
-        Integer semester,
-        Long sectionId,
-        Long offeringId
-    ) {
-        double threshold = getThreshold();
-
+    private List<AttendanceReport> loadReports(Long periodId, Long departmentId, Integer semester,
+                                                Long sectionId, Long offeringId, double threshold) {
         StringBuilder sql = new StringBuilder("SELECT * FROM v_student_course_attendance WHERE enrollment_status = 'Enrolled'");
         List<Object> params = new ArrayList<>();
 
@@ -126,140 +79,89 @@ public class AttendanceAnalyticsService {
 
         sql.append(" ORDER BY department_name, section_name, course_code, roll");
 
-        List<Map<String, Object>> rows = db.queryForList(sql.toString(), params.toArray());
-
-        // Transform rows to structured domain records using Java Streams
-        List<DefaulterRecord> records = rows.stream().map(r -> {
-            int conducted = ((Number) r.get("conducted_lectures")).intValue();
-            int attended = ((Number) r.get("attended_lectures")).intValue();
-            int missed = ((Number) r.get("missed_lectures")).intValue();
-            Double pct = r.get("attendance_percentage") != null ? ((Number) r.get("attendance_percentage")).doubleValue() : null;
-            boolean isDefaulter = conducted > 0 && pct != null && pct < threshold;
-            int shortfall = isDefaulter ? calculateShortfall(attended, conducted, threshold) : 0;
-
-            return new DefaulterRecord(
-                ((Number) r.get("enrollment_id")).longValue(),
-                ((Number) r.get("student_id")).longValue(),
-                (String) r.get("roll"),
-                (String) r.get("student_name"),
-                (String) r.get("student_email"),
-                (String) r.get("gender"),
-                (String) r.get("department_name"),
-                (String) r.get("section_name"),
-                ((Number) r.get("semester")).intValue(),
-                ((Number) r.get("offering_id")).longValue(),
-                (String) r.get("course_code"),
-                (String) r.get("course_name"),
-                (String) r.get("teacher_name"),
-                conducted,
-                attended,
-                missed,
-                pct,
-                isDefaulter,
-                shortfall
-            );
-        }).toList();
-
-        // 1. Overall Institutional Aggregation using Streams
-        long totalEnrollments = records.size();
-        long totalDistinctStudents = records.stream().map(DefaulterRecord::studentId).distinct().count();
-        List<DefaulterRecord> conductedRecords = records.stream().filter(r -> r.conductedLectures() > 0 && r.attendancePercentage() != null).toList();
-        
-        DoubleSummaryStatistics stats = conductedRecords.stream()
-            .mapToDouble(DefaulterRecord::attendancePercentage)
-            .summaryStatistics();
-        double avgAttendance = conductedRecords.isEmpty() ? 0.0 : Math.round(stats.getAverage() * 100.0) / 100.0;
-
-        List<DefaulterRecord> defaulters = records.stream()
-            .filter(DefaulterRecord::isDefaulter)
-            .sorted(Comparator.comparingDouble((DefaulterRecord r) -> r.attendancePercentage() != null ? r.attendancePercentage() : 0.0))
-            .toList();
-
-        int totalDefaulters = defaulters.size();
-        double defaulterRate = totalEnrollments > 0 ? Math.round((totalDefaulters * 100.0 / totalEnrollments) * 10.0) / 10.0 : 0.0;
-
-        // Total conducted sessions across all course offerings in scope
-        Integer totalConductedLectures = db.queryForObject("""
-            SELECT COUNT(DISTINCT id) FROM attendance_sessions
-            WHERE submitted_at IS NOT NULL AND status != 'Cancelled'
-            """, Integer.class);
-
-        // 2. Department Breakdown via Stream Grouping
-        Map<String, List<DefaulterRecord>> byDept = records.stream().collect(Collectors.groupingBy(DefaulterRecord::department));
-        List<Map<String, Object>> departmentStats = byDept.entrySet().stream().map(e -> {
-            String deptName = e.getKey();
-            List<DefaulterRecord> list = e.getValue();
-            var cond = list.stream().filter(r -> r.conductedLectures() > 0 && r.attendancePercentage() != null).toList();
-            double avg = cond.isEmpty() ? 0.0 : Math.round(cond.stream().mapToDouble(DefaulterRecord::attendancePercentage).average().orElse(0.0) * 10.0) / 10.0;
-            long defCount = list.stream().filter(DefaulterRecord::isDefaulter).count();
-            return Map.<String, Object>of(
-                "department", deptName,
-                "totalEnrollments", list.size(),
-                "studentsCount", list.stream().map(DefaulterRecord::studentId).distinct().count(),
-                "avgAttendance", avg,
-                "defaultersCount", defCount
-            );
-        }).sorted(Comparator.comparing(m -> (String) m.get("department"))).toList();
-
-        // 3. Section Breakdown via Stream Grouping
-        Map<String, List<DefaulterRecord>> bySection = records.stream().collect(Collectors.groupingBy(DefaulterRecord::section));
-        List<Map<String, Object>> sectionStats = bySection.entrySet().stream().map(e -> {
-            String secName = e.getKey();
-            List<DefaulterRecord> list = e.getValue();
-            var cond = list.stream().filter(r -> r.conductedLectures() > 0 && r.attendancePercentage() != null).toList();
-            double avg = cond.isEmpty() ? 0.0 : Math.round(cond.stream().mapToDouble(DefaulterRecord::attendancePercentage).average().orElse(0.0) * 10.0) / 10.0;
-            long defCount = list.stream().filter(DefaulterRecord::isDefaulter).count();
-            int sem = list.isEmpty() ? 1 : list.get(0).semester();
-            return Map.<String, Object>of(
-                "section", secName,
-                "semester", sem,
-                "totalEnrollments", list.size(),
-                "studentsCount", list.stream().map(DefaulterRecord::studentId).distinct().count(),
-                "avgAttendance", avg,
-                "defaultersCount", defCount
-            );
-        }).sorted(Comparator.comparing(m -> (String) m.get("section"))).toList();
-
-        // 4. Course Breakdown via Stream Grouping
-        Map<String, List<DefaulterRecord>> byCourse = records.stream().collect(Collectors.groupingBy(DefaulterRecord::courseCode));
-        List<Map<String, Object>> courseStats = byCourse.entrySet().stream().map(e -> {
-            String cCode = e.getKey();
-            List<DefaulterRecord> list = e.getValue();
-            String cName = list.isEmpty() ? "" : list.get(0).courseName();
-            var cond = list.stream().filter(r -> r.conductedLectures() > 0 && r.attendancePercentage() != null).toList();
-            double avg = cond.isEmpty() ? 0.0 : Math.round(cond.stream().mapToDouble(DefaulterRecord::attendancePercentage).average().orElse(0.0) * 10.0) / 10.0;
-            long defCount = list.stream().filter(DefaulterRecord::isDefaulter).count();
-            int maxConducted = list.stream().mapToInt(DefaulterRecord::conductedLectures).max().orElse(0);
-            return Map.<String, Object>of(
-                "courseCode", cCode,
-                "courseName", cName,
-                "conductedLectures", maxConducted,
-                "totalEnrollments", list.size(),
-                "avgAttendance", avg,
-                "defaultersCount", defCount
-            );
-        }).sorted(Comparator.comparing(m -> (String) m.get("courseCode"))).toList();
-
-        return Map.of(
-            "threshold", threshold,
-            "overall", Map.of(
-                "totalStudents", totalDistinctStudents,
-                "totalEnrollments", totalEnrollments,
-                "totalConductedLectures", totalConductedLectures != null ? totalConductedLectures : 0,
-                "averageAttendance", avgAttendance,
-                "defaultersCount", totalDefaulters,
-                "defaulterRate", defaulterRate
-            ),
-            "departmentStats", departmentStats,
-            "sectionStats", sectionStats,
-            "courseStats", courseStats,
-            "defaulters", defaulters
-        );
+        List<AttendanceReport> reports = new ArrayList<>();
+        for (Map<String, Object> row : db.rows(sql.toString(), params.toArray())) {
+            reports.add(new AttendanceReport(row, threshold));
+        }
+        return reports;
     }
 
-    // -------------------------------------------------------------------------
-    // Admin CSV Export using Java File/Stream Handling
-    // -------------------------------------------------------------------------
+    private List<AttendanceReport> defaulters(List<AttendanceReport> reports) {
+        return reports.stream()
+                .filter(report -> report.isDefaulter)
+                .sorted(Comparator.comparingDouble(report -> report.attendancePercentage))
+                .toList();
+    }
+
+    public Map<String, Object> getAdminOverview(Long periodId, Long departmentId, Integer semester,
+                                                 Long sectionId, Long offeringId) {
+        double threshold = getThreshold();
+        List<AttendanceReport> reports = loadReports(periodId, departmentId, semester, sectionId, offeringId, threshold);
+        Totals all = new Totals();
+        Map<String, Totals> departments = new TreeMap<>();
+        Map<String, Totals> sections = new TreeMap<>();
+        Map<String, Totals> courses = new TreeMap<>();
+        Map<String, Integer> semesters = new HashMap<>();
+        Map<String, String> names = new HashMap<>();
+
+        for (AttendanceReport report : reports) {
+            all.add(report);
+            addToGroup(departments, report.department, report);
+            addToGroup(sections, report.section, report);
+            addToGroup(courses, report.courseCode, report);
+            semesters.putIfAbsent(report.section, report.semester);
+            names.putIfAbsent(report.courseCode, report.courseName);
+        }
+
+        List<Map<String, Object>> departmentStats = new ArrayList<>();
+        for (String department : departments.keySet()) {
+            Totals totals = departments.get(department);
+            Map<String, Object> item = totals.summary();
+            item.put("department", department);
+            item.put("studentsCount", totals.students.size());
+            departmentStats.add(item);
+        }
+
+        List<Map<String, Object>> sectionStats = new ArrayList<>();
+        for (String section : sections.keySet()) {
+            Totals totals = sections.get(section);
+            Map<String, Object> item = totals.summary();
+            item.put("section", section);
+            item.put("semester", semesters.get(section));
+            item.put("studentsCount", totals.students.size());
+            sectionStats.add(item);
+        }
+
+        List<Map<String, Object>> courseStats = new ArrayList<>();
+        for (String code : courses.keySet()) {
+            Totals totals = courses.get(code);
+            Map<String, Object> item = totals.summary();
+            item.put("courseCode", code);
+            item.put("courseName", names.get(code));
+            item.put("conductedLectures", totals.maxLectures);
+            courseStats.add(item);
+        }
+
+        int lectures = db.count("""
+                SELECT COUNT(*) FROM attendance_sessions WHERE submitted_at IS NOT NULL AND status != 'Cancelled'
+                """);
+        double rate = all.enrollments == 0 ? 0 : all.defaulters * 100.0 / all.enrollments;
+        Map<String, Object> overall = Map.of(
+                "totalStudents", all.students.size(), "totalEnrollments", all.enrollments,
+                "totalConductedLectures", lectures, "averageAttendance", Math.round(all.average() * 100) / 100.0,
+                "defaultersCount", all.defaulters, "defaulterRate", Math.round(rate * 10) / 10.0);
+
+        return Map.of("threshold", threshold, "overall", overall, "departmentStats", departmentStats,
+                "sectionStats", sectionStats, "courseStats", courseStats, "defaulters", defaulters(reports));
+    }
+
+    private void addToGroup(Map<String, Totals> groups, String key, AttendanceReport report) {
+        if (!groups.containsKey(key)) {
+            groups.put(key, new Totals());
+        }
+        groups.get(key).add(report);
+    }
+
     public byte[] exportAdminDefaultersCsv(
         Long periodId,
         Long departmentId,
@@ -267,38 +169,32 @@ public class AttendanceAnalyticsService {
         Long sectionId,
         Long offeringId
     ) {
-        var overview = getAdminOverview(periodId, departmentId, semester, sectionId, offeringId);
-        @SuppressWarnings("unchecked")
-        List<DefaulterRecord> defaulters = (List<DefaulterRecord>) overview.get("defaulters");
-        double threshold = (double) overview.get("threshold");
-
+        double threshold = getThreshold();
+        List<AttendanceReport> reports = loadReports(periodId, departmentId, semester, sectionId, offeringId, threshold);
         StringBuilder sb = new StringBuilder();
         sb.append("Roll Number,Student Name,Department,Section,Semester,Course Code,Course Name,Faculty,Conducted Lectures,Attended Lectures,Missed Lectures,Attendance %,Threshold,Status,Classes Needed for Threshold\n");
 
-        for (DefaulterRecord d : defaulters) {
-            sb.append(escapeCsv(d.roll())).append(",")
-              .append(escapeCsv(d.name())).append(",")
-              .append(escapeCsv(d.department())).append(",")
-              .append(escapeCsv(d.section())).append(",")
-              .append(d.semester()).append(",")
-              .append(escapeCsv(d.courseCode())).append(",")
-              .append(escapeCsv(d.courseName())).append(",")
-              .append(escapeCsv(d.teacherName())).append(",")
-              .append(d.conductedLectures()).append(",")
-              .append(d.attendedLectures()).append(",")
-              .append(d.missedLectures()).append(",")
-              .append(d.attendancePercentage() != null ? d.attendancePercentage() : "N/A").append(",")
+        for (AttendanceReport d : defaulters(reports)) {
+            sb.append(escapeCsv(d.roll)).append(",")
+              .append(escapeCsv(d.name)).append(",")
+              .append(escapeCsv(d.department)).append(",")
+              .append(escapeCsv(d.section)).append(",")
+              .append(d.semester).append(",")
+              .append(escapeCsv(d.courseCode)).append(",")
+              .append(escapeCsv(d.courseName)).append(",")
+              .append(escapeCsv(d.teacherName)).append(",")
+              .append(d.conductedLectures).append(",")
+              .append(d.attendedLectures).append(",")
+              .append(d.missedLectures).append(",")
+              .append(d.attendancePercentage != null ? d.attendancePercentage : "N/A").append(",")
               .append(threshold).append("%,")
               .append("Defaulter").append(",")
-              .append(d.classesNeededForThreshold()).append("\n");
+              .append(d.classesNeededForThreshold).append("\n");
         }
 
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    // -------------------------------------------------------------------------
-    // Teacher Attendance Analytics (Scoped to Teacher Offerings)
-    // -------------------------------------------------------------------------
     public Map<String, Object> getTeacherAnalytics(
         String teacherId,
         Long offeringId,
@@ -308,13 +204,13 @@ public class AttendanceAnalyticsService {
         double threshold = getThreshold();
 
         // 1. Fetch teacher's assigned offerings
-        var myOfferings = db.queryForList("""
+        List<Map<String, Object>> myOfferings = db.rows("""
             SELECT o.id, o.section_id, s.name section_name, c.name course_name, c.code course_code,
                    t.code term, d.code department, s.semester, o.teacher_id
-            FROM course_offerings o 
-            JOIN sections s ON s.id=o.section_id 
+            FROM course_offerings o
+            JOIN sections s ON s.id=o.section_id
             JOIN departments d ON d.id=s.department_id
-            JOIN courses c ON c.code=o.course_code 
+            JOIN courses c ON c.code=o.course_code
             JOIN academic_periods t ON t.id=o.academic_period_id
             WHERE o.teacher_id = ?
             ORDER BY s.name, c.name
@@ -331,39 +227,45 @@ public class AttendanceAnalyticsService {
         }
 
         // Determine target offering
-        long targetOfferingId = (offeringId != null && offeringId > 0) ? offeringId : ((Number) myOfferings.get(0).get("id")).longValue();
+        long targetOfferingId = ((Number) myOfferings.get(0).get("id")).longValue();
+        if (offeringId != null && offeringId > 0) {
+            targetOfferingId = offeringId;
+        }
+        Totals totals = new Totals();
+        List<Map<String, Object>> roster = teacherRoster(teacherId, targetOfferingId, threshold, totals);
+        List<Map<String, Object>> history = lectureHistory(targetOfferingId, startDate, endDate);
+        int conducted = 0;
+        for (Map<String, Object> lecture : history) {
+            if (lecture.get("submitted_at") != null && !"Cancelled".equals(lecture.get("status"))) {
+                conducted++;
+            }
+        }
+        Map<String, Object> summary = Map.of("totalEnrolled", roster.size(), "conductedLectures", conducted,
+                "avgPercentage", totals.averageRounded(), "defaultersCount", totals.defaulters);
+        return Map.of("threshold", threshold, "selectedOfferingId", targetOfferingId, "offerings", myOfferings,
+                "roster", roster, "history", history, "summary", summary);
+    }
 
-        // Validate teacher ownership
-        boolean owns = myOfferings.stream().anyMatch(o -> ((Number) o.get("id")).longValue() == targetOfferingId);
-        if (!owns) {
+    private List<Map<String, Object>> teacherRoster(String teacherId, long offeringId, double threshold, Totals totals) {
+        int assigned = db.count("SELECT COUNT(*) FROM course_offerings WHERE teacher_id = ? AND id = ?", teacherId, offeringId);
+        if (assigned == 0) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Offering is outside your teaching assignments");
         }
+        List<Map<String, Object>> roster = db.rows("""
+                SELECT * FROM v_student_course_attendance WHERE offering_id = ? AND enrollment_status = 'Enrolled'
+                ORDER BY roll
+                """, offeringId);
+        for (Map<String, Object> row : roster) {
+            AttendanceReport report = new AttendanceReport(row, threshold);
+            totals.add(report);
+            row.put("is_defaulter", report.isDefaulter);
+            row.put("shortfall", report.classesNeededForThreshold);
+            row.put("status_label", report.status());
+        }
+        return roster;
+    }
 
-        // 2. Fetch student roster with live attendance counts
-        var rosterRows = db.queryForList("""
-            SELECT * FROM v_student_course_attendance
-            WHERE offering_id = ? AND enrollment_status = 'Enrolled'
-            ORDER BY roll
-            """, targetOfferingId);
-
-        List<Map<String, Object>> roster = rosterRows.stream().map(r -> {
-            int conducted = ((Number) r.get("conducted_lectures")).intValue();
-            int attended = ((Number) r.get("attended_lectures")).intValue();
-            int missed = ((Number) r.get("missed_lectures")).intValue();
-            Double pct = r.get("attendance_percentage") != null ? ((Number) r.get("attendance_percentage")).doubleValue() : null;
-            boolean isDefaulter = conducted > 0 && pct != null && pct < threshold;
-            int shortfall = isDefaulter ? calculateShortfall(attended, conducted, threshold) : 0;
-
-            String statusStr = conducted == 0 ? "No Lectures Conducted" : isDefaulter ? "Defaulter" : "Good Standing";
-
-            Map<String, Object> map = new HashMap<>(r);
-            map.put("is_defaulter", isDefaulter);
-            map.put("shortfall", shortfall);
-            map.put("status_label", statusStr);
-            return map;
-        }).toList();
-
-        // 3. Fetch lecture history for this offering
+    private List<Map<String, Object>> lectureHistory(long targetOfferingId, LocalDate startDate, LocalDate endDate) {
         StringBuilder histSql = new StringBuilder("""
             SELECT s.id, s.session_date, s.session_slot, s.session_type, s.session_topic, s.submitted_at, s.status,
                    COUNT(r.id) total_records,
@@ -388,45 +290,16 @@ public class AttendanceAnalyticsService {
         histSql.append(" GROUP BY s.id, s.session_date, s.session_slot, s.session_type, s.session_topic, s.submitted_at, s.status");
         histSql.append(" ORDER BY s.session_date DESC, s.session_slot DESC");
 
-        List<Map<String, Object>> history = db.queryForList(histSql.toString(), histParams.toArray());
-
-        // 4. Offering summary
-        int totalEnrolled = roster.size();
-        int conductedLectures = (int) history.stream()
-            .filter(h -> h.get("submitted_at") != null && !"Cancelled".equalsIgnoreCase((String) h.get("status")))
-            .count();
-        var condRoster = roster.stream().filter(r -> ((Number) r.get("conducted_lectures")).intValue() > 0 && r.get("attendance_percentage") != null).toList();
-        double avgPct = condRoster.isEmpty() ? 0.0 : Math.round(condRoster.stream().mapToDouble(r -> ((Number) r.get("attendance_percentage")).doubleValue()).average().orElse(0.0) * 10.0) / 10.0;
-        long defCount = roster.stream().filter(r -> Boolean.TRUE.equals(r.get("is_defaulter"))).count();
-
-        return Map.of(
-            "threshold", threshold,
-            "selectedOfferingId", targetOfferingId,
-            "offerings", myOfferings,
-            "roster", roster,
-            "history", history,
-            "summary", Map.of(
-                "totalEnrolled", totalEnrolled,
-                "conductedLectures", conductedLectures,
-                "avgPercentage", avgPct,
-                "defaultersCount", defCount
-            )
-        );
+        return db.rows(histSql.toString(), histParams.toArray());
     }
 
-    // -------------------------------------------------------------------------
-    // Teacher Course CSV Export
-    // -------------------------------------------------------------------------
     public byte[] exportTeacherCourseCsv(String teacherId, long offeringId) {
-        var analytics = getTeacherAnalytics(teacherId, offeringId, null, null);
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> roster = (List<Map<String, Object>>) analytics.get("roster");
-        double threshold = (double) analytics.get("threshold");
-
+        double threshold = getThreshold();
+        List<Map<String, Object>> roster = teacherRoster(teacherId, offeringId, threshold, new Totals());
         StringBuilder sb = new StringBuilder();
         sb.append("Roll Number,Student Name,Email,Gender,Conducted Lectures,Attended Lectures,Missed Lectures,Attendance %,Threshold,Status,Classes Needed for Threshold\n");
 
-        for (var r : roster) {
+        for (Map<String, Object> r : roster) {
             sb.append(escapeCsv((String) r.get("roll"))).append(",")
               .append(escapeCsv((String) r.get("student_name"))).append(",")
               .append(escapeCsv((String) r.get("student_email"))).append(",")
@@ -443,72 +316,36 @@ public class AttendanceAnalyticsService {
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    // -------------------------------------------------------------------------
-    // Student Personal Attendance Insights
-    // -------------------------------------------------------------------------
     public Map<String, Object> getStudentInsights(long studentId) {
         double threshold = getThreshold();
 
         // 1. Fetch courses the student is actively enrolled in
-        var courseRows = db.queryForList("""
-            SELECT sa.* FROM v_student_course_attendance sa
-            WHERE sa.student_id = ? AND sa.enrollment_status = 'Enrolled'
-            ORDER BY sa.course_code
-            """, studentId);
-
-        List<Map<String, Object>> courses = new ArrayList<>();
-
-        for (var row : courseRows) {
-            long offeringId = ((Number) row.get("offering_id")).longValue();
-            long enrollmentId = ((Number) row.get("enrollment_id")).longValue();
-            int conducted = ((Number) row.get("conducted_lectures")).intValue();
-            int attended = ((Number) row.get("attended_lectures")).intValue();
-            int missed = ((Number) row.get("missed_lectures")).intValue();
-            Double pct = row.get("attendance_percentage") != null ? ((Number) row.get("attendance_percentage")).doubleValue() : null;
-
-            boolean isDefaulter = conducted > 0 && pct != null && pct < threshold;
-            int shortfall = isDefaulter ? calculateShortfall(attended, conducted, threshold) : 0;
-            String status = conducted == 0 ? "No Lectures Conducted" : isDefaulter ? "Defaulter" : "Good Standing";
-
-            // 2. Fetch student's lecture-by-lecture history for this offering
-            var lectureHistory = db.queryForList("""
-                SELECT s.id, s.session_date, s.session_slot, s.session_type, s.session_topic,
-                       r.status AS attendance_status, s.submitted_at
-                FROM attendance_sessions s
-                JOIN attendance_records r ON r.session_id = s.id AND r.enrollment_id = ?
-                WHERE s.offering_id = ? AND s.submitted_at IS NOT NULL AND s.status != 'Cancelled'
-                ORDER BY s.session_date DESC, s.session_slot DESC
-                LIMIT 20
-                """, enrollmentId, offeringId);
-
-            Map<String, Object> courseCard = new HashMap<>(row);
-            courseCard.put("threshold", threshold);
-            courseCard.put("status_label", status);
-            courseCard.put("is_defaulter", isDefaulter);
-            courseCard.put("classes_needed_for_threshold", shortfall);
-            courseCard.put("shortfall_note", shortfall == -1 
-                ? "100% threshold cannot be mathematically achieved once a lecture has been missed" 
-                : "Estimate assuming 100% attendance in future eligible lectures");
-            courseCard.put("history", lectureHistory);
-            courses.add(courseCard);
+        List<Map<String, Object>> courses = db.rows("""
+                SELECT * FROM v_student_course_attendance WHERE student_id = ? AND enrollment_status = 'Enrolled'
+                ORDER BY course_code
+                """, studentId);
+        Totals totals = new Totals();
+        for (Map<String, Object> row : courses) {
+            AttendanceReport report = new AttendanceReport(row, threshold);
+            totals.add(report);
+            row.put("threshold", threshold);
+            row.put("status_label", report.status());
+            row.put("is_defaulter", report.isDefaulter);
+            row.put("classes_needed_for_threshold", report.classesNeededForThreshold);
+            row.put("shortfall_note", report.classesNeededForThreshold == -1
+                    ? "100% threshold cannot be mathematically achieved once a lecture has been missed"
+                    : "Estimate assuming 100% attendance in future eligible lectures");
+            row.put("history", db.rows("""
+                    SELECT s.id, s.session_date, s.session_slot, s.session_type, s.session_topic,
+                           r.status AS attendance_status, s.submitted_at
+                    FROM attendance_sessions s JOIN attendance_records r ON r.session_id = s.id
+                    WHERE r.enrollment_id = ? AND s.offering_id = ? AND s.submitted_at IS NOT NULL
+                      AND s.status != 'Cancelled'
+                    ORDER BY s.session_date DESC, s.session_slot DESC LIMIT 20
+                    """, report.enrollmentId, report.offeringId));
         }
-
-        // Summary metrics
-        int totalEnrolledCourses = courses.size();
-        List<Map<String, Object>> activeCourses = courses.stream()
-            .filter(c -> ((Number) c.get("conducted_lectures")).intValue() > 0 && c.get("attendance_percentage") != null)
-            .toList();
-        double overallPct = activeCourses.isEmpty() ? 0.0 :
-            Math.round(activeCourses.stream().mapToDouble(c -> ((Number) c.get("attendance_percentage")).doubleValue()).average().orElse(0.0) * 10.0) / 10.0;
-        long defaulterCount = courses.stream().filter(c -> Boolean.TRUE.equals(c.get("is_defaulter"))).count();
-
-        return Map.of(
-            "threshold", threshold,
-            "overallPercentage", overallPct,
-            "enrolledCoursesCount", totalEnrolledCourses,
-            "defaulterCoursesCount", defaulterCount,
-            "courses", courses
-        );
+        return Map.of("threshold", threshold, "overallPercentage", totals.averageRounded(),
+                "enrolledCoursesCount", courses.size(), "defaulterCoursesCount", totals.defaulters, "courses", courses);
     }
 
     private static String escapeCsv(String val) {

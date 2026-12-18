@@ -12,7 +12,7 @@ import java.util.*;
  * 2. Lambdas & Stream API analytics
  * 3. Generics with type bounds <T extends BaseEntity, ID>
  * 4. File I/O with BufferedReader/BufferedWriter & custom exception handling
- * 5. Concurrency & Multi-threading with ThreadPool and CountDownLatch
+ * 5. Concurrency & Multi-threading with Thread, Runnable, synchronized and join()
  */
 public class CampusHarmonyJavaDemo {
 
@@ -25,9 +25,7 @@ public class CampusHarmonyJavaDemo {
         // Prepare sample student dataset
         List<Student> students = createDemoStudents();
 
-        // -------------------------------------------------------------------------
         // DEMO 1: Collections & Custom Comparator
-        // -------------------------------------------------------------------------
         System.out.println(">>> [DEMO 1] JAVA COLLECTIONS & COMPARATOR SORTING:");
         StudentComparatorDemo comparatorDemo = new StudentComparatorDemo();
 
@@ -39,9 +37,7 @@ public class CampusHarmonyJavaDemo {
         List<Student> byAtt = comparatorDemo.sortStudents(students, "attendance");
         byAtt.forEach(s -> System.out.printf("  %-10s %-20s %-20s %d%%\n", s.getRoll(), s.getName(), s.getDepartment(), s.getAttendance()));
 
-        // -------------------------------------------------------------------------
         // DEMO 2: Functional Programming & Streams API
-        // -------------------------------------------------------------------------
         System.out.println("\n>>> [DEMO 2] FUNCTIONAL PROGRAMMING & STREAM API:");
         AnalyticsStreamDemo streamDemo = new AnalyticsStreamDemo();
 
@@ -59,9 +55,7 @@ public class CampusHarmonyJavaDemo {
         IntSummaryStatistics stats = streamDemo.getAttendanceSummaryStatistics(students);
         System.out.printf("  Count: %d, Min: %d%%, Max: %d%%, Avg: %.2f%%\n", stats.getCount(), stats.getMin(), stats.getMax(), stats.getAverage());
 
-        // -------------------------------------------------------------------------
         // DEMO 3: Java Generics with Type Bounds
-        // -------------------------------------------------------------------------
         System.out.println("\n>>> [DEMO 3] JAVA GENERICS WITH BOUNDED PARAMETERS <T extends BaseEntity, ID>:");
         GenericDataRepository<Student, Long> studentRepo = new GenericDataRepository<>();
         for (long i = 1; i <= students.size(); i++) {
@@ -73,9 +67,7 @@ public class CampusHarmonyJavaDemo {
         List<Student> csStudents = studentRepo.findByPredicate(s -> "Computer Science".equalsIgnoreCase(s.getDepartment()));
         System.out.println("  Predicate Filter (Department == Computer Science): " + csStudents.size() + " matches found.");
 
-        // -------------------------------------------------------------------------
         // DEMO 4: CSV File I/O & Exception Handling
-        // -------------------------------------------------------------------------
         System.out.println("\n>>> [DEMO 4] CSV FILE HANDLING & CHECKED EXCEPTION HANDLING:");
         CsvReportHandler csvHandler = new CsvReportHandler();
         try {
@@ -90,10 +82,8 @@ public class CampusHarmonyJavaDemo {
             System.err.println("  CSV Error: " + e.getMessage());
         }
 
-        // -------------------------------------------------------------------------
         // DEMO 5: Concurrency & Multi-threading
-        // -------------------------------------------------------------------------
-        System.out.println("\n>>> [DEMO 5] CONCURRENCY & THREAD POOL PARALLEL BATCH PROCESSING:");
+        System.out.println("\n>>> [DEMO 5] CONCURRENT ATTENDANCE BATCHES:");
         AttendanceProcessingDemo concurrencyDemo = new AttendanceProcessingDemo();
         AttendanceProcessingDemo.BatchSummary summary = concurrencyDemo.processAttendanceInParallel(6, 100);
         System.out.printf("  Total Batches: %d | Records Processed: %d | Execution Time: %d ms\n",
@@ -104,7 +94,7 @@ public class CampusHarmonyJavaDemo {
         summary.getThreadExecutionLog().forEach(l -> System.out.println("    " + l));
 
         System.out.println("\n================================================================================");
-        System.out.println("   JAVA DEMONSTRATION COMPLETE — 100% SPECIFICATION COMPLIANT");
+        System.out.println("   Demonstration complete");
         System.out.println("================================================================================");
     }
 
