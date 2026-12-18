@@ -1,8 +1,10 @@
 # CampusHarmony
 
-**CampusHarmony** is a full-stack, enterprise-grade Academic Management System designed for colleges and universities. It integrates academic structure administration, course offerings, lecture-wise attendance management, marks evaluation, timetable scheduling, attendance analytics, and student grievance resolution into a unified, responsive platform.
+CampusHarmony connects administrators, teachers and students in one academic management system. Administrators set up courses and sections. Teachers record attendance and marks. Students see their own results, timetable and complaint history.
 
-GitHub Repository: [https://github.com/Akshatsingla4308/CampusHarmony.git](https://github.com/Akshatsingla4308/CampusHarmony.git)
+[Repository](https://github.com/G5-0688/CampusHarmony) · [Java code walkthrough](backend/JAVA_WALKTHROUGH.md)
+
+Run the full application using the [setup instructions](#11-first-time-installation). For the standalone Java examples, open `backend/RUN_JAVA_DEMO.bat` with JDK 17 or later installed.
 
 ---
 
@@ -58,7 +60,7 @@ CampusHarmony solves these challenges by providing a relational database foundat
 - **Multi-Component Marks & Evaluations**: Support for Internal, Midterm, End-Semester, Assignment, Quiz, and Project components with real-time score validation.
 - **Interactive Weekly Timetable**: Section-specific schedule grid with conflict-prevention constraints, timetable-to-attendance jump links, and responsive mobile day view.
 - **Attendance Analytics & Defaulters**: Real-time attendance percentage aggregation, threshold filtering (e.g., <75%), and mathematical shortfall lecture calculation.
-- **Student Complaints & Grievance Redressal**: Student ticket filing, category tagging, administrative status updates (Pending, In Review, Resolved, Dismissed), and resolution audit logs.
+- **Student Complaints & Grievance Redressal**: Student ticket filing, category tagging, administrative status updates (Open, In Progress, Resolved, Closed), and resolution audit logs.
 
 ---
 
@@ -76,7 +78,7 @@ CampusHarmony solves these challenges by providing a relational database foundat
 
 - **Teaching Dashboard**: Access active course offerings, section rosters, and weekly timetable schedules.
 - **Daily Lecture Attendance**: Mark attendance for scheduled lectures with bulk "All Present" / "All Absent" shortcuts and student search.
-- **Attendance Corrections**: Edit existing attendance records with mandatory audit justification logging.
+- **Attendance Corrections**: Edit submitted attendance with an audit entry for each changed status.
 - **Continuous Evaluation**: Record assessment scores with real-time range validation, unsaved change alerts, and audit logging.
 
 ---
@@ -95,7 +97,7 @@ CampusHarmony solves these challenges by providing a relational database foundat
 | Layer | Technologies |
 |---|---|
 | **Frontend** | React 19, TanStack Router, TanStack Start, Tailwind CSS v4, Radix UI, Lucide React, Recharts |
-| **Backend** | Java 17/21, Spring Boot 3.2.5, Spring Web, Spring Data JPA / JDBC, Hibernate Validator |
+| **Backend** | Java 17/21, Spring Boot 3.2.5, Spring Web, JDBC, Jakarta Validation |
 | **Database** | MySQL Server 8.0+ (InnoDB Engine), Stored Procedures, Functions, Views, Row-Level Triggers |
 | **Containerization** | Docker, Docker Compose (`compose.yaml`) |
 | **Testing** | Vitest, React Testing Library, JUnit 5, Spring Boot Test |
@@ -104,36 +106,19 @@ CampusHarmony solves these challenges by providing a relational database foundat
 
 ## 8. System Architecture
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                          CAMPUS HARMONY ARCHITECTURE                        │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                CLIENT TIER                                  │
-│   React 19 SPA / TanStack Router + Tailwind CSS v4 + Radix UI Primitives    │
-│   Role-based portals: Administrator, Teacher, and Student                   │
-├──────────────────────────────────────┬──────────────────────────────────────┤
-│                                      │ HTTP REST API (Port 8080)            │
-│                                      │ JSON payloads + Session Cookies      │
-│                                      ▼                                      │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                              APPLICATION TIER                               │
-│   Spring Boot 3.2.5 (Java 17/21) REST Backend                               │
-│   • CorsConfig & Role-based Access Interceptor (RBAC)                       │
-│   • Security Session Context & Secure Password Hashing                      │
-│   • Controllers: Academic, Attendance, Marks, Timetable, Analytics, Grievance│
-│   • Spring Data JPA + Direct JDBC Transaction Support                       │
-├──────────────────────────────────────┬──────────────────────────────────────┤
-│                                      │ JDBC / TCP Connection (Port 3306)    │
-│                                      │ MySQL Connector/J                    │
-│                                      ▼                                      │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                DATABASE TIER                                │
-│   MySQL Server 8.0+ (InnoDB Engine)                                         │
-│   • 36 Normalized Relational Tables & Views (3NF / BCNF)                    │
-│   • 17 Row-Level Integrity Triggers & Defaulter Loggers                     │
-│   • 11 Stored Procedures & Shortfall Calculation Functions                 │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+The React client sends JSON requests to the Spring Boot API on port 8080. The server checks the session and role, runs the Java code for the operation, and uses JDBC to read or write MySQL. The browser has no database credentials.
+
+For example, a teacher submits attendance to `AcademicController.submit`. The controller passes the lecture ID, student records and signed-in teacher to `AcademicService.saveAttendance`. A `HashMap` matches each enrollment ID to its status. Only after the roster passes validation does the service write attendance and complete the lecture in the same transaction.
+
+| Responsibility | Code under `backend/src/main/java/com/campusharmony` |
+|---|---|
+| Start the application | `CampusHarmonyApplication.java` |
+| Route HTTP requests and validate form data | `controller/` and `dto/` |
+| Check sessions, permissions and password hashes | `config/CorsConfig.java` and `security/` |
+| Apply academic rules and calculate reports | `service/` |
+| Bind SQL parameters, read results and build student objects | `dao/Database.java` and `dao/StudentDao.java` |
+| Store Java data and describe errors | `entity/` and `exception/` |
+| Run examples using sample data | `demo/CampusHarmonyJavaDemo.java` |
 
 ---
 
@@ -144,7 +129,7 @@ CampusHarmony/
 ├── backend/                       # Java Spring Boot REST API
 │   ├── src/
 │   │   ├── main/
-│   │   │   ├── java/com/campusharmony/   # Controllers, Security, Services, Entities
+│   │   │   ├── java/com/campusharmony/   # API, Java services, JDBC and models
 │   │   │   └── resources/                # application.properties
 │   │   └── test/                         # JUnit 5 integration & access tests
 │   ├── Dockerfile                 # Multi-stage Java 17 container build
@@ -206,7 +191,7 @@ CampusHarmony/
 Clone the official repository:
 
 ```cmd
-git clone https://github.com/Akshatsingla4308/CampusHarmony.git
+git clone https://github.com/G5-0688/CampusHarmony.git
 cd CampusHarmony
 ```
 
@@ -414,16 +399,19 @@ npm test
 
 ## 20. How to Run Backend Tests
 
-### Controller & Security Access Tests:
+From the project root, run the access and core Java tests without a database.
+
 ```cmd
-cd backend
-mvn test -Dtest=*AccessTests
+mvn -f backend/pom.xml "-Dtest=*AccessTests,CoreJavaTests" test
 ```
 
-### Full Integration Test Suite (with Disposable MySQL):
+For the five HTTP workflows on Windows, use the disposable MySQL runner. It creates a temporary server, loads the schema, runs the tests and shuts down the server. Set `-MySqlBin` if your local MySQL binaries are outside the default MySQL 8.0 folder.
+
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\backend\verify-foundation.ps1 -SqlOnly
+powershell -ExecutionPolicy Bypass -File .\backend\verify-foundation.ps1
 ```
+
+Use `-SqlOnly` for the separate SQL persistence check. The [Java walkthrough](backend/JAVA_WALKTHROUGH.md) lists the other tests, their datasets and expected results. Run database tests only on a disposable instance. Several tests create or delete fixture rows.
 
 ---
 
