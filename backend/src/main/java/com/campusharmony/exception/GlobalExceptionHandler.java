@@ -1,5 +1,6 @@
 package com.campusharmony.exception;
 
+import com.campusharmony.dao.DatabaseException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -59,6 +60,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
     public ResponseEntity<?> status(org.springframework.web.server.ResponseStatusException ex) {
         return ResponseEntity.status(ex.getStatusCode()).body(Map.of("message", ex.getReason()));
+    }
+
+    @ExceptionHandler(DatabaseException.class)
+    public ResponseEntity<?> handleDatabaseError(DatabaseException ex) {
+        if (ex.isConstraintViolation()) {
+            return conflict(ex);
+        }
+        return handleGenericException(ex);
     }
 
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)

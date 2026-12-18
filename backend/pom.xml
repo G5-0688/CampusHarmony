@@ -15,7 +15,7 @@
     <artifactId>campus-harmony-backend</artifactId>
     <version>1.0.0</version>
     <name>Campus Harmony Backend</name>
-    <description>College ERP Backend for Sunrise Institute Student Management System using Spring Boot &amp; MySQL</description>
+    <description>CampusHarmony academic management API using JDBC and MySQL</description>
 
     <properties>
         <java.version>17</java.version>
@@ -29,10 +29,10 @@
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
 
-        <!-- Spring Boot Data JPA & Hibernate for Database ORM -->
+        <!-- JDBC and transaction support -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
         </dependency>
 
         <!-- Bean Validation (Jakarta Validation / Hibernate Validator) -->
@@ -46,14 +46,6 @@
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
-        </dependency>
-
-        <!-- Spring Boot DevTools for hot reload during development -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-devtools</artifactId>
-            <scope>runtime</scope>
-            <optional>true</optional>
         </dependency>
 
         <!-- Testing dependencies -->

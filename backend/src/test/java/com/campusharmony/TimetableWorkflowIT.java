@@ -70,14 +70,14 @@ class TimetableWorkflowIT {
             var admin = login(System.getenv("CAMPUS_ADMIN_LOGIN"), System.getenv("CAMPUS_ADMIN_PASSWORD"));
 
             // 1. Setup Academic catalog
-            call(admin, "/academic/catalog/departments", Map.of("code", "CST", "name", "Computer Science & Engineering"), 200);
+            call(admin, "/academic/catalog/departments", Map.of("code", "CST", "name", "Timetable Test Department"), 200);
             call(admin, "/academic/catalog/subjects", Map.of("code", "ttm", "name", "Operating Systems"), 200);
             call(admin, "/academic/catalog/terms", Map.of("code", "TT1", "name", "Timetable Term", "year", "2026", "term", "Odd"), 200);
 
             var catalog = call(admin, "/academic/catalog", null, 200);
             int departmentId = 0, termId = 0;
             for (var d : catalog.get("departments")) {
-                if ("Computer Science & Engineering".equals(d.get("name").asText())) departmentId = d.get("id").asInt();
+                if ("Timetable Test Department".equals(d.get("name").asText())) departmentId = d.get("id").asInt();
             }
             for (var t : catalog.get("terms")) {
                 if ("Timetable Term".equals(t.get("name").asText())) termId = t.get("id").asInt();

@@ -1,7 +1,6 @@
 package com.campusharmony.controller;
 
 import com.campusharmony.entity.Activity;
-import com.campusharmony.repository.ActivityRepository;
 import com.campusharmony.service.DashboardService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,11 +17,9 @@ import java.util.Map;
 public class ActivityController {
 
     private final DashboardService dashboardService;
-    private final ActivityRepository activityRepository;
 
-    public ActivityController(DashboardService dashboardService, ActivityRepository activityRepository) {
+    public ActivityController(DashboardService dashboardService) {
         this.dashboardService = dashboardService;
-        this.activityRepository = activityRepository;
     }
 
     @GetMapping
@@ -41,7 +38,7 @@ public class ActivityController {
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteActivity(@PathVariable Long id) {
-        activityRepository.deleteById(id);
+        dashboardService.deleteActivity(id);
         return ResponseEntity.noContent().build();
     }
 }
