@@ -21,9 +21,6 @@ public class AcademicComplaintController {
         this.complaintService = complaintService;
     }
 
-    // -------------------------------------------------------------------------
-    // Student Endpoints
-    // -------------------------------------------------------------------------
 
     @PostMapping("/api/academic/complaints")
     @Access("student")
@@ -59,9 +56,6 @@ public class AcademicComplaintController {
         return complaintService.getMyEnrolledCourses(user.studentId());
     }
 
-    // -------------------------------------------------------------------------
-    // Shared Details Endpoint (Student scoped by ownership, Admin unrestricted)
-    // -------------------------------------------------------------------------
 
     @GetMapping("/api/academic/complaints/{id}")
     @Access({"student", "admin"})
@@ -72,9 +66,6 @@ public class AcademicComplaintController {
         return complaintService.getComplaintDetails(id, user);
     }
 
-    // -------------------------------------------------------------------------
-    // Administrator Endpoints
-    // -------------------------------------------------------------------------
 
     @GetMapping("/api/academic/admin/complaints")
     @Access("admin")

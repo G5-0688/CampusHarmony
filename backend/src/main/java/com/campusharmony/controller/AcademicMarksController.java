@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.campusharmony.dao.Database;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -17,29 +17,29 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional
 public class AcademicMarksController {
 
-    private final JdbcTemplate db;
+    private final Database db;
 
-    public AcademicMarksController(JdbcTemplate db) {
+    public AcademicMarksController(Database db) {
         this.db = db;
     }
 
-    public record AssessmentCreateRequest(
-        @NotBlank @Size(max = 100) String title,
-        @NotBlank @Size(max = 50) String assessmentType,
-        @Positive @NotNull BigDecimal maxMarks,
-        @NotNull LocalDate assessmentDate
-    ) {}
+    public static class AssessmentCreateRequest {
+        @NotBlank @Size(max = 100) public String title;
+        @NotBlank @Size(max = 50) public String assessmentType;
+        @Positive @NotNull public BigDecimal maxMarks;
+        @NotNull public LocalDate assessmentDate;
+    }
 
-    public record MarkEntry(
-        @Positive long enrollmentId,
-        @NotNull @DecimalMin("0.0") BigDecimal marksObtained,
-        @Size(max = 100) String remarks
-    ) {}
+    public static class MarkEntry {
+        @Positive public long enrollmentId;
+        @NotNull @DecimalMin("0.0") public BigDecimal marksObtained;
+        @Size(max = 100) public String remarks;
+    }
 
-    public record MarksBatchSubmission(
-        @NotEmpty List<@Valid @NotNull MarkEntry> records,
-        @Size(max = 255) String reason
-    ) {}
+    public static class MarksBatchSubmission {
+        @NotEmpty public List<@Valid @NotNull MarkEntry> records;
+        @Size(max = 255) public String reason;
+    }
 
     private void require(boolean condition, HttpStatus status, String message) {
         if (!condition) {
@@ -48,9 +48,9 @@ public class AcademicMarksController {
     }
 
     private Map<String, Object> verifyOfferingAccess(long offeringId, Identity user) {
-        var rows = db.queryForList("SELECT * FROM course_offerings WHERE id = ? FOR UPDATE", offeringId);
+        List<Map<String, Object>> rows = db.rows("SELECT * FROM course_offerings WHERE id = ? FOR UPDATE", offeringId);
         require(!rows.isEmpty(), HttpStatus.NOT_FOUND, "Course offering not found");
-        var offering = rows.get(0);
+        Map<String, Object> offering = rows.get(0);
         if ("teacher".equals(user.role())) {
             require(user.teacherId().equals(offering.get("teacher_id")), HttpStatus.FORBIDDEN, "Offering is outside your assigned scope");
         }
@@ -58,7 +58,7 @@ public class AcademicMarksController {
     }
 
     private Map<String, Object> verifyAssessmentAccess(long assessmentId, Identity user) {
-        var rows = db.queryForList("""
+        List<Map<String, Object>> rows = db.rows("""
             SELECT a.*, o.section_id, c.name AS course_name, s.name AS section_name
             FROM assessments a
             JOIN course_offerings o ON o.id = a.offering_id
@@ -67,7 +67,7 @@ public class AcademicMarksController {
             WHERE a.id = ? FOR UPDATE
             """, assessmentId);
         require(!rows.isEmpty(), HttpStatus.NOT_FOUND, "Assessment not found");
-        var assessment = rows.get(0);
+        Map<String, Object> assessment = rows.get(0);
         if ("teacher".equals(user.role())) {
             require(user.teacherId().equals(assessment.get("teacher_id")), HttpStatus.FORBIDDEN, "Assessment is outside your assigned scope");
         }
@@ -81,7 +81,7 @@ public class AcademicMarksController {
         @SessionAttribute Identity user
     ) {
         verifyOfferingAccess(offeringId, user);
-        return db.queryForList("""
+        return db.rows("""
             SELECT a.id, a.offering_id, a.academic_period_id, a.course_code, a.teacher_id,
                    a.title, a.assessment_type, a.max_marks, a.assessment_date,
                    a.created_at, a.updated_at,
@@ -104,16 +104,16 @@ public class AcademicMarksController {
         @Valid @RequestBody AssessmentCreateRequest req,
         @SessionAttribute Identity user
     ) {
-        var offering = verifyOfferingAccess(offeringId, user);
+        Map<String, Object> offering = verifyOfferingAccess(offeringId, user);
 
         // Check for duplicate title within the same offering
-        int existing = db.queryForObject(
+        int existing = db.count(
             "SELECT COUNT(*) FROM assessments WHERE offering_id = ? AND title = ?",
-            Integer.class, offeringId, req.title().trim()
+            offeringId, req.title.trim()
         );
-        require(existing == 0, HttpStatus.CONFLICT, "An assessment with title '" + req.title().trim() + "' already exists for this course offering");
+        require(existing == 0, HttpStatus.CONFLICT, "An assessment with title '" + req.title.trim() + "' already exists for this course offering");
 
-        db.update("""
+        long newId = db.insert("""
             INSERT INTO assessments(offering_id, academic_period_id, course_code, teacher_id, title, assessment_type, max_marks, assessment_date)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
@@ -121,13 +121,12 @@ public class AcademicMarksController {
             offering.get("academic_period_id"),
             offering.get("course_code"),
             offering.get("teacher_id"),
-            req.title().trim(),
-            req.assessmentType().trim(),
-            req.maxMarks(),
-            req.assessmentDate()
+            req.title.trim(),
+            req.assessmentType.trim(),
+            req.maxMarks,
+            req.assessmentDate
         );
 
-        Long newId = db.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
         return Map.of("id", newId, "message", "Assessment created successfully");
     }
 
@@ -137,10 +136,10 @@ public class AcademicMarksController {
         @PathVariable long assessmentId,
         @SessionAttribute Identity user
     ) {
-        var assessment = verifyAssessmentAccess(assessmentId, user);
+        Map<String, Object> assessment = verifyAssessmentAccess(assessmentId, user);
         long offeringId = ((Number) assessment.get("offering_id")).longValue();
 
-        var roster = db.queryForList("""
+        List<Map<String, Object>> roster = db.rows("""
             SELECT e.id AS enrollment_id, s.id AS student_id, s.roll, s.name,
                    am.id AS mark_id, am.marks_obtained, am.grade, am.remarks,
                    (am.id IS NOT NULL) AS is_saved
@@ -164,92 +163,83 @@ public class AcademicMarksController {
         @Valid @RequestBody MarksBatchSubmission batch,
         @SessionAttribute Identity user
     ) {
-        var assessment = verifyAssessmentAccess(assessmentId, user);
+        Map<String, Object> assessment = verifyAssessmentAccess(assessmentId, user);
         BigDecimal maxMarks = (BigDecimal) assessment.get("max_marks");
         long offeringId = ((Number) assessment.get("offering_id")).longValue();
 
-        // Validate duplicates within incoming payload
-        Set<Long> seenEnrollments = new HashSet<>();
-        for (var entry : batch.records()) {
-            require(seenEnrollments.add(entry.enrollmentId()), HttpStatus.BAD_REQUEST, "Duplicate enrollment ID " + entry.enrollmentId() + " in marks submission");
-            require(entry.marksObtained().compareTo(BigDecimal.ZERO) >= 0, HttpStatus.BAD_REQUEST, "Marks obtained cannot be negative");
-            require(entry.marksObtained().compareTo(maxMarks) <= 0, HttpStatus.BAD_REQUEST, "Marks obtained (" + entry.marksObtained() + ") cannot exceed maximum marks (" + maxMarks + ")");
+        checkScores(batch.records, maxMarks);
+
+        // One query gives both the roster and any marks already saved for this test.
+        List<Map<String, Object>> roster = db.rows("""
+                SELECT e.id AS enrollment_id, e.student_id, m.id AS mark_id, m.marks_obtained, m.remarks
+                FROM course_enrollments e LEFT JOIN assessment_marks m
+                    ON m.student_id = e.student_id AND m.assessment_id = ?
+                WHERE e.offering_id = ? FOR UPDATE
+                """, assessmentId, offeringId);
+        Map<Long, Map<String, Object>> byEnrollment = new HashMap<>();
+        for (Map<String, Object> student : roster) {
+            long id = ((Number) student.get("enrollment_id")).longValue();
+            byEnrollment.put(id, student);
         }
 
-        int updatedCount = 0;
-        int insertedCount = 0;
+        int inserted = 0;
+        int updated = 0;
+        for (MarkEntry entry : batch.records) {
+            Map<String, Object> student = byEnrollment.get(entry.enrollmentId);
+            if (student == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Enrollment ID " + entry.enrollmentId + " does not belong to this course offering");
+            }
 
-        for (var entry : batch.records()) {
-            // Verify enrollment belongs to offering
-            var enrollRows = db.queryForList(
-                "SELECT student_id FROM course_enrollments WHERE id = ? AND offering_id = ?",
-                entry.enrollmentId(), offeringId
-            );
-            require(!enrollRows.isEmpty(), HttpStatus.BAD_REQUEST, "Enrollment ID " + entry.enrollmentId() + " does not belong to this course offering");
-            long studentId = ((Number) enrollRows.get(0).get("student_id")).longValue();
-
-            // Check if existing mark exists
-            var existingMarks = db.queryForList(
-                "SELECT id, marks_obtained, remarks FROM assessment_marks WHERE assessment_id = ? AND student_id = ? FOR UPDATE",
-                assessmentId, studentId
-            );
-
-            if (!existingMarks.isEmpty()) {
-                // UPDATE existing mark only if score or remarks changed
-                long markId = ((Number) existingMarks.get(0).get("id")).longValue();
-                BigDecimal oldScore = (BigDecimal) existingMarks.get(0).get("marks_obtained");
-                var oldRemarksObj = existingMarks.get(0).get("remarks");
-                String oldRemarks = oldRemarksObj != null ? oldRemarksObj.toString() : "";
-                String newRemarks = entry.remarks() != null ? entry.remarks() : "";
-
-                boolean scoreChanged = oldScore == null || oldScore.compareTo(entry.marksObtained()) != 0;
-                boolean remarksChanged = !oldRemarks.equals(newRemarks);
-
-                if (scoreChanged || remarksChanged) {
-                    db.update("""
-                        UPDATE assessment_marks 
-                        SET marks_obtained = ?, remarks = ?, updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ?
-                        """,
-                        entry.marksObtained(), entry.remarks(), markId
-                    );
-
-                    if (scoreChanged) {
-                        db.update("""
-                            INSERT INTO assessment_marks_audit(mark_id, assessment_id, student_id, old_marks, new_marks, changed_by, action_type, reason)
-                            VALUES(?, ?, ?, ?, ?, ?, 'UPDATE', ?)
-                            """,
-                            markId, assessmentId, studentId, oldScore, entry.marksObtained(), user.login(), batch.reason()
-                        );
-                    }
-                    updatedCount++;
-                }
+            Object studentId = student.get("student_id");
+            Object markId = student.get("mark_id");
+            BigDecimal oldScore = (BigDecimal) student.get("marks_obtained");
+            boolean scoreChanged = oldScore == null || oldScore.compareTo(entry.marksObtained) != 0;
+            String action;
+            if (markId == null) {
+                markId = db.insert("""
+                        INSERT INTO assessment_marks(assessment_id, enrollment_id, student_id, marks_obtained, max_marks, remarks)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """, assessmentId, entry.enrollmentId, studentId, entry.marksObtained, maxMarks, entry.remarks);
+                action = "INSERT";
+                inserted++;
             } else {
-                // INSERT new mark
+                String oldRemarks = Objects.toString(student.get("remarks"), "");
+                String newRemarks = Objects.toString(entry.remarks, "");
+                if (!scoreChanged && oldRemarks.equals(newRemarks)) {
+                    continue;
+                }
                 db.update("""
-                    INSERT INTO assessment_marks(assessment_id, enrollment_id, student_id, marks_obtained, max_marks, remarks)
-                    VALUES(?, ?, ?, ?, ?, ?)
-                    """,
-                    assessmentId, entry.enrollmentId(), studentId, entry.marksObtained(), maxMarks, entry.remarks()
-                );
+                        UPDATE assessment_marks SET marks_obtained = ?, remarks = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                        """, entry.marksObtained, entry.remarks, markId);
+                action = "UPDATE";
+                updated++;
+            }
 
-                Long markId = db.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
-
+            // Changing only the comment must not create a grade-change entry.
+            if (scoreChanged) {
                 db.update("""
-                    INSERT INTO assessment_marks_audit(mark_id, assessment_id, student_id, old_marks, new_marks, changed_by, action_type, reason)
-                    VALUES(?, ?, ?, NULL, ?, ?, 'INSERT', ?)
-                    """,
-                    markId, assessmentId, studentId, entry.marksObtained(), user.login(), batch.reason()
-                );
-                insertedCount++;
+                        INSERT INTO assessment_marks_audit(mark_id, assessment_id, student_id, old_marks,
+                            new_marks, changed_by, action_type, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """, markId, assessmentId, studentId, oldScore, entry.marksObtained, user.login(), action, batch.reason);
             }
         }
+        return Map.of("message", "Marks saved successfully", "inserted", inserted, "updated", updated);
+    }
 
-        return Map.of(
-            "message", "Marks saved successfully",
-            "inserted", insertedCount,
-            "updated", updatedCount
-        );
+    private void checkScores(List<MarkEntry> records, BigDecimal maxMarks) {
+        Set<Long> seen = new HashSet<>();
+        for (MarkEntry entry : records) {
+            if (!seen.add(entry.enrollmentId)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Duplicate enrollment ID " + entry.enrollmentId + " in marks submission");
+            }
+            if (entry.marksObtained.compareTo(maxMarks) > 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Marks obtained (" + entry.marksObtained + ") cannot exceed maximum marks (" + maxMarks + ")");
+            }
+        }
     }
 
     @GetMapping("/assessments/{assessmentId}/stats")
@@ -260,8 +250,8 @@ public class AcademicMarksController {
     ) {
         verifyAssessmentAccess(assessmentId, user);
 
-        var overview = db.queryForList("""
-            SELECT 
+        List<Map<String, Object>> overview = db.rows("""
+            SELECT
                 COUNT(am.id) AS submitted_count,
                 ROUND(AVG(am.marks_obtained), 2) AS avg_marks,
                 ROUND(MIN(am.marks_obtained), 2) AS min_marks,
@@ -273,7 +263,7 @@ public class AcademicMarksController {
             GROUP BY a.id, a.max_marks
             """, assessmentId);
 
-        var gradeDistribution = db.queryForList("""
+        List<Map<String, Object>> gradeDistribution = db.rows("""
             SELECT COALESCE(grade, 'N/A') AS grade, COUNT(*) AS count
             FROM assessment_marks
             WHERE assessment_id = ?
@@ -290,8 +280,8 @@ public class AcademicMarksController {
     @GetMapping("/my-marks")
     @Access("student")
     public List<Map<String, Object>> getMyMarks(@SessionAttribute Identity user) {
-        return db.queryForList("""
-            SELECT 
+        return db.rows("""
+            SELECT
                 am.id AS mark_id,
                 a.id AS assessment_id,
                 a.title AS assessment_title,
@@ -324,7 +314,7 @@ public class AcademicMarksController {
     @GetMapping("/admin/marks-reports")
     @Access("admin")
     public List<Map<String, Object>> getAdminMarksReports() {
-        return db.queryForList("""
+        return db.rows("""
             SELECT * FROM v_course_assessment_performance
             ORDER BY academic_period, course_code, section_name, assessment_date DESC
             """);

@@ -130,10 +130,13 @@ class TimetableWorkflowIT {
             call(faculty1, "/academic/students", reg, 200);
             var student = login("24CSE7777", password);
 
-            // 5. Admin creates Timetable Slot 1: Monday Period 1 (09:00-09:50) for Sec-T1 CST601 in Room "LH-201"
+            // Use today's weekday so the same test can check the live student timetable.
+            LocalDate checkDate = LocalDate.now();
+            String today = checkDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH);
+            String day = today.equals("Sunday") ? "Monday" : today;
             var slot1Res = call(admin, "/academic/timetable", Map.of(
                 "offeringId", offering1,
-                "dayOfWeek", "Monday",
+                "dayOfWeek", day,
                 "periodNumber", 1,
                 "startTime", "09:00",
                 "endTime", "09:50",
@@ -152,32 +155,29 @@ class TimetableWorkflowIT {
                 "room", "LH-201"
             ), 400);
 
-            // 7. Test Section Conflict Detection: Sec-T1 already has a lecture on Monday Period 1
-            // Try to assign offering 2 (CST602) to Sec-T1 on Monday Period 1 -> Expect 409 Conflict
+            // 7. Test Section Conflict Detection: Sec-T1 already has a lecture on period 1
+            // Try to assign offering 2 (CST602) to Sec-T1 on period 1 -> Expect 409 Conflict
             call(admin, "/academic/timetable", Map.of(
                 "offeringId", offering2,
-                "dayOfWeek", "Monday",
+                "dayOfWeek", day,
                 "periodNumber", 1,
                 "startTime", "09:00",
                 "endTime", "09:50",
                 "room", "LH-202"
             ), 409);
 
-            // 8. Test Teacher Conflict Detection: faculty_tt1 is already busy on Monday Period 1
-            // Try to assign offering 3 (Sec-T2, faculty_tt1) on Monday Period 1 -> Expect 409 Conflict
+            // 8. Test Teacher Conflict Detection: faculty_tt1 is already busy on period 1
+            // Try to assign offering 3 (Sec-T2, faculty_tt1) on period 1 -> Expect 409 Conflict
             call(admin, "/academic/timetable", Map.of(
                 "offeringId", offering3,
-                "dayOfWeek", "Monday",
+                "dayOfWeek", day,
                 "periodNumber", 1,
                 "startTime", "09:00",
                 "endTime", "09:50",
                 "room", "LH-301"
             ), 409);
 
-            // 9. Test Room Conflict Detection: Room "LH-201" is already booked on Monday Period 1
-            // Try to assign offering 3 with faculty2 in Room "LH-201" on Monday Period 1 -> Expect 409 Conflict
-            // (Note: offering 3 has faculty_tt1, but let's test with offering 2 which has faculty_tt2 if section wasn't T1)
-            // Or change teacher on offering 3 or create offering 4 for Sec-T2 with faculty2:
+            // A different teacher and section still cannot book the same room.
             call(admin, "/academic/offerings", Map.of("sectionId", sectionT2Id, "courseCode", "CST602", "teacherId", "faculty_tt2"), 200);
             long offering4 = 0;
             for (var o : call(admin, "/academic/offerings", null, 200)) {
@@ -185,17 +185,17 @@ class TimetableWorkflowIT {
             }
             call(admin, "/academic/timetable", Map.of(
                 "offeringId", offering4,
-                "dayOfWeek", "Monday",
+                "dayOfWeek", day,
                 "periodNumber", 1,
                 "startTime", "09:00",
                 "endTime", "09:50",
                 "room", "LH-201" // Duplicate room!
             ), 409);
 
-            // 10. Valid Slot 2: Monday Period 2 (10:00-10:50) for Sec-T1 CST602 (faculty_tt2) in Room "LH-202"
+            // A different period and time are allowed.
             var slot2Res = call(admin, "/academic/timetable", Map.of(
                 "offeringId", offering2,
-                "dayOfWeek", "Monday",
+                "dayOfWeek", day,
                 "periodNumber", 2,
                 "startTime", "10:00",
                 "endTime", "10:50",
@@ -224,13 +224,22 @@ class TimetableWorkflowIT {
             assertEquals("CST601", faculty1Schedule.get(0).get("course_code").asText());
 
             // 12. Teacher Conducts Lecture from Timetable Slot
-            // Faculty 1 conducts slot 1 for today's date
-            LocalDate checkDate = LocalDate.now();
+            // Conduct the first slot and check its status on the student dashboard.
             var conductRes = call(faculty1, "/academic/timetable/" + slot1Id + "/conduct", Map.of("date", checkDate.toString()), 200);
             long sessionId = conductRes.get("sessionId").asLong();
             assertTrue(sessionId > 0);
             assertEquals(1, conductRes.get("periodNumber").asInt());
             assertEquals("Scheduled", conductRes.get("status").asText());
+
+            JsonNode todaysClasses = callGet(student, "/academic/timetable/today", 200).get("lectures");
+            if (today.equals("Sunday")) {
+                assertEquals(0, todaysClasses.size());
+            } else {
+                assertEquals(2, todaysClasses.size());
+                assertEquals(sessionId, todaysClasses.get(0).get("session_id").asLong());
+                assertEquals("Scheduled", todaysClasses.get(0).get("attendance_status").asText());
+                assertEquals("Not Started", todaysClasses.get(1).get("attendance_status").asText());
+            }
 
             // Outsider teacher (faculty2) cannot conduct faculty1's slot
             call(faculty2, "/academic/timetable/" + slot1Id + "/conduct", Map.of("date", checkDate.toString()), 403);

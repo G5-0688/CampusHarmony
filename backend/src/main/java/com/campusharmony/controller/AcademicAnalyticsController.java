@@ -22,13 +22,10 @@ public class AcademicAnalyticsController {
         this.analyticsService = analyticsService;
     }
 
-    public record ThresholdUpdateRequest(
-        @Positive @DecimalMin("1.0") @DecimalMax("100.0") double threshold
-    ) {}
+    public static class ThresholdUpdateRequest {
+        @Positive @DecimalMin("1.0") @DecimalMax("100.0") public double threshold;
+    }
 
-    // -------------------------------------------------------------------------
-    // Threshold Configuration Endpoints
-    // -------------------------------------------------------------------------
     @GetMapping("/threshold")
     @Access({"admin", "teacher", "student"})
     public Map<String, Object> getThreshold() {
@@ -38,13 +35,10 @@ public class AcademicAnalyticsController {
     @PutMapping("/threshold")
     @Access("admin")
     public Map<String, Object> updateThreshold(@Valid @RequestBody ThresholdUpdateRequest req) {
-        analyticsService.updateThreshold(req.threshold());
-        return Map.of("threshold", req.threshold(), "message", "Attendance threshold updated successfully");
+        analyticsService.updateThreshold(req.threshold);
+        return Map.of("threshold", req.threshold, "message", "Attendance threshold updated successfully");
     }
 
-    // -------------------------------------------------------------------------
-    // Admin Dashboard Endpoints
-    // -------------------------------------------------------------------------
     @GetMapping("/admin/overview")
     @Access("admin")
     public Map<String, Object> getAdminOverview(
@@ -75,9 +69,6 @@ public class AcademicAnalyticsController {
             .body(csvBytes);
     }
 
-    // -------------------------------------------------------------------------
-    // Teacher Analytics Endpoints (Scoped to Authenticated Faculty)
-    // -------------------------------------------------------------------------
     @GetMapping("/teacher/summary")
     @Access("teacher")
     public Map<String, Object> getTeacherAnalytics(
@@ -104,9 +95,6 @@ public class AcademicAnalyticsController {
             .body(csvBytes);
     }
 
-    // -------------------------------------------------------------------------
-    // Student Personal Attendance Insights Endpoints
-    // -------------------------------------------------------------------------
     @GetMapping("/student/insights")
     @Access("student")
     public Map<String, Object> getStudentInsights(@SessionAttribute Identity user) {
